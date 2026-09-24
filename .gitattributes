@@ -4,7 +4,7 @@
 *.asset text eol=lf
 *.mat text eol=lf
 *.meta text eol=lf
-*.cs text diff=csharp
+*.cs text eol=lf diff=csharp
 
 # Binary art goes to Git LFS.
 # Images and textures
