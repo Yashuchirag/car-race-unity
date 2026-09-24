@@ -20,6 +20,18 @@ EditorBuildSettings:
   - enabled: 1
     path: Assets/Scenes/Track Ardennes Circuit.unity
     guid: 038f014c2c5bc0b4da02bcc7f7657433
+  - enabled: 1
+    path: Assets/Scenes/Track Airfield Test Circuit.unity
+    guid: ca5e367b6d1bcb6449bbd3ecb019ae25
+  - enabled: 1
+    path: Assets/Scenes/Track Northants Aerodrome.unity
+    guid: 281083cb352030b4488f5505deb699fb
+  - enabled: 1
+    path: Assets/Scenes/Track Ise Bay Circuit.unity
+    guid: 8ca5a1c75a1e1474d8d7bdb088495828
+  - enabled: 1
+    path: Assets/Scenes/Track Desert Park Circuit.unity
+    guid: d2276d77efecda942b9e07caf646c8a2
   m_configObjects:
     com.unity.input.settings.actions: {fileID: -944628639613478452, guid: 052faaac586de48259a63d0c4782560b, type: 3}
   m_UseUCBPForAssetBundles: 0
