@@ -12,7 +12,7 @@ namespace CarRace.UnityGame.EditorTools
     ///
     /// Reads the track JSON from Assets/Tracks (copied from the repo's Tracks_Data) and makes
     /// the road from the centreline and its widths, a grass verge either side, the racing line
-    /// painted on the road, and a grid behind the start line: three AI cars and the player.
+    /// as a braking guide (RacingLineGuide), and a grid behind the start line: three AI cars and the player.
     /// The road follows the file's elevation, so Spa climbs its 105 m. Camber and banking ship
     /// as zero in every file, so the road is flat across; that is the data, not a shortcut.
     ///
