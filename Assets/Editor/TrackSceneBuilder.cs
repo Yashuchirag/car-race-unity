@@ -1,0 +1,496 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+
+namespace CarRace.UnityGame.EditorTools
+{
+    /// <summary>
+    /// Builds a drivable scene from one of the pipeline's circuits: CarRace, Build Track Scene.
+    ///
+    /// Reads the track JSON from Assets/Tracks (copied from the repo's Tracks_Data) and makes
+    /// the road from the centreline and its widths, a grass verge either side, the racing line
+    /// painted on the road, and a grid behind the start line: three AI cars and the player.
+    /// The road follows the file's elevation, so Spa climbs its 105 m. Camber and banking ship
+    /// as zero in every file, so the road is flat across; that is the data, not a shortcut.
+    ///
+    /// The file maps ENU to Unity as (x, y, z) to (x, z, y), the same swap the harness's
+    /// TrackLoader makes, so the racing line here is the one the AI drives headlessly.
+    /// Elevation is shifted so the lowest point of the lap sits at y = 0.
+    ///
+    /// Grip comes from the collider's physics material, which the wheels read: asphalt at 1,
+    /// grass at 0.45. A wall with a little friction runs along the outside of each verge, so
+    /// the car cannot leave the circuit; R recovers it onto the track where it is.
+    /// </summary>
+    public static class TrackSceneBuilder
+    {
+        const string TracksFolder = "Assets/Tracks";
+        const string GrassPhysicsPath = "Assets/Physics/Grass.asset";
+        const string RoadMaterialPath = "Assets/Materials/Road.mat";
+        const string GrassMaterialPath = "Assets/Materials/Grass.mat";
+        const string LineMaterialPath = "Assets/Materials/RacingLine.mat";
+        const string BarrierMaterialPath = "Assets/Materials/Barrier.mat";
+        const string ArrowMaterialPath = "Assets/Materials/DirectionArrow.mat";
+        const int ArrowEverySamples = 25;   // 50 m at 2 m spacing
+        const string BarrierPhysicsPath = "Assets/Physics/Barrier.asset";
+        const string BarrierLayerName = "Barrier";
+        const float BarrierHeightM = 1.2f;
+        const float BarrierFootM = 0.5f;
+        const float VergeWidthM = 15f;
+        const float LineWidthM = 0.35f;
+
+        // The grid, as the harness lays it out (RaceRun.PlaceOnGrid): two abreast, rows 10 m
+        // apart, the front row 10 m behind the line. The AI fill the front slots, fastest on
+        // pole, and the player starts at the back.
+        const int AiCars = 3;
+        const float RowGapM = 10f;
+        const float GridLateralM = 2f;
+        static readonly Color[] AiColours =
+        {
+            new Color(0.1f, 0.3f, 0.85f), new Color(0.95f, 0.75f, 0.1f), new Color(0.15f, 0.65f, 0.25f),
+        };
+
+        [MenuItem("CarRace/Build Track Scene/Test Circuit")] static void TestCircuit() => Build("testcircuit");
+        [MenuItem("CarRace/Build Track Scene/Monza")] static void Monza() => Build("monza");
+        [MenuItem("CarRace/Build Track Scene/Spa")] static void Spa() => Build("spa");
+        [MenuItem("CarRace/Build Track Scene/Silverstone")] static void Silverstone() => Build("silverstone");
+        [MenuItem("CarRace/Build Track Scene/Suzuka")] static void Suzuka() => Build("suzuka");
+        [MenuItem("CarRace/Build Track Scene/Bahrain")] static void Bahrain() => Build("bahrain");
+
+        /// <summary>For a headless check: -executeMethod
+        /// CarRace.UnityGame.EditorTools.TrackSceneBuilder.BuildFromCommandLine -track monza</summary>
+        public static void BuildFromCommandLine()
+        {
+            string[] args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, "-track");
+            Build(i >= 0 && i + 1 < args.Length ? args[i + 1] : "testcircuit");
+            AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>The headless reference driver's lap on each circuit, pace 0.85, from
+        /// `--lap all` on 2026-09-24 after the gearbox fix. On flat ground, so a guide rather
+        /// than a par here.</summary>
+        static readonly Dictionary<string, float> ReferenceLaps = new Dictionary<string, float>
+        {
+            ["bahrain"] = 160.977f, ["monza"] = 147.018f, ["silverstone"] = 175.119f,
+            ["spa"] = 193.311f, ["suzuka"] = 169.529f, ["testcircuit"] = 62.260f,
+        };
+
+        [Serializable] class Polyline { public float[] x, y, z, width_left, width_right; }
+        [Serializable] class TrackFile { public string name; public float sample_spacing_m, length_m; public Polyline centerline, racing_line; }
+
+        public static void Build(string circuit)
+        {
+            string jsonPath = $"{TracksFolder}/{circuit}.json";
+            var json = AssetDatabase.LoadAssetAtPath<TextAsset>(jsonPath);
+            if (json == null)
+                throw new FileNotFoundException(
+                    $"{jsonPath} not found. Copy the repo's Tracks_Data/*.json into {TracksFolder}; see Unity/README.md.");
+            var track = JsonUtility.FromJson<TrackFile>(json.text);
+            Check(track, circuit);
+
+            if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
+            int carLayer = SkidpadSceneBuilder.EnsureLayer(SkidpadSceneBuilder.CarLayerName);
+            int barrierLayer = SkidpadSceneBuilder.EnsureLayer(BarrierLayerName);
+            SkidpadSceneBuilder.EnsureTriggerAxes();
+
+            // Scene first, assets after: see SkidpadSceneBuilder.Build for why the order matters.
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.DefaultGameObjects, NewSceneMode.Single);
+            SkidpadSceneBuilder.EnsureAsphalt();
+            SkidpadSceneBuilder.EnsureDefinition();
+            EnsureGrassPhysics();
+            EnsureBarrierPhysics();
+            AssetDatabase.SaveAssets();
+            var asphalt = AssetDatabase.LoadAssetAtPath<PhysicsMaterial>(SkidpadSceneBuilder.AsphaltPath);
+            var grass = AssetDatabase.LoadAssetAtPath<PhysicsMaterial>(GrassPhysicsPath);
+            var barrierSurface = AssetDatabase.LoadAssetAtPath<PhysicsMaterial>(BarrierPhysicsPath);
+            var definition = AssetDatabase.LoadAssetAtPath<CarDefinition>(SkidpadSceneBuilder.DefinitionPath);
+
+            float floor = Min(track.centerline.z);
+            Vector3[] centre = Points(track.centerline, floor);
+            Vector3[] line = Points(track.racing_line, floor);
+            Vector3[] right = RightOf(centre);
+
+            var root = new GameObject(track.name);
+            var roadMaterial = SkidpadSceneBuilder.EnsureMaterial(RoadMaterialPath, new Color(0.22f, 0.22f, 0.24f), null, Vector2.one);
+            var grassMaterial = SkidpadSceneBuilder.EnsureMaterial(GrassMaterialPath, new Color(0.22f, 0.42f, 0.16f), null, Vector2.one);
+            var lineMaterial = SkidpadSceneBuilder.EnsureMaterial(LineMaterialPath, new Color(0.95f, 0.8f, 0.1f), null, Vector2.one);
+
+            // Road edges from the centreline and its widths. The verges start at the road edge
+            // and run VergeWidthM further out, at the same height as the edge they meet.
+            int n = centre.Length;
+            var leftEdge = new Vector3[n];
+            var rightEdge = new Vector3[n];
+            var leftOuter = new Vector3[n];
+            var rightOuter = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                leftEdge[i] = centre[i] - right[i] * track.centerline.width_left[i];
+                rightEdge[i] = centre[i] + right[i] * track.centerline.width_right[i];
+                leftOuter[i] = leftEdge[i] - right[i] * VergeWidthM;
+                rightOuter[i] = rightEdge[i] + right[i] * VergeWidthM;
+            }
+
+            var road = Strip("Road", root, leftEdge, rightEdge, roadMaterial, asphalt);
+            Strip("Verge Left", root, leftOuter, leftEdge, grassMaterial, grass);
+            Strip("Verge Right", root, rightEdge, rightOuter, grassMaterial, grass);
+
+            // A wall along the outside of each verge, so the car cannot leave the circuit. It
+            // sits on its own layer, which the wheel probes are told to ignore below: a wheel
+            // brushing the wall would otherwise read it as ground and launch the car.
+            var barrierMaterial = SkidpadSceneBuilder.EnsureMaterial(BarrierMaterialPath, new Color(0.85f, 0.85f, 0.85f), null, Vector2.one);
+            Wall("Barrier Left", root, leftOuter, right, +1f, barrierMaterial, barrierSurface, barrierLayer);
+            Wall("Barrier Right", root, rightOuter, right, -1f, barrierMaterial, barrierSurface, barrierLayer);
+
+            // The racing line, painted 2 cm above the road with no collider: the line the AI
+            // drives in the harness, so a lap here can be compared with the plan.
+            var lineRight = RightOf(line);
+            var lineLeftSide = new Vector3[n];
+            var lineRightSide = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                lineLeftSide[i] = line[i] - lineRight[i] * (LineWidthM * 0.5f) + Vector3.up * 0.02f;
+                lineRightSide[i] = line[i] + lineRight[i] * (LineWidthM * 0.5f) + Vector3.up * 0.02f;
+            }
+            Strip("Racing Line", root, lineLeftSide, lineRightSide, lineMaterial, null);
+
+            // Arrowheads down the middle of the road, pointing the way the lap runs, so that
+            // after a spin the road itself says which way to go.
+            var arrowMaterial = SkidpadSceneBuilder.EnsureMaterial(ArrowMaterialPath, new Color(0.95f, 0.95f, 0.95f), null, Vector2.one);
+            Arrows(root, centre, right, arrowMaterial);
+
+            // The player in the last grid slot, pointing along the racing line, its origin
+            // CgHeight above the road plus a few centimetres so it settles rather than starts
+            // inside the surface on a slope.
+            var (start, facing) = GridSlot(AiCars, line, lineRight, track.sample_spacing_m, definition.cgHeight);
+            GameObject car = SkidpadSceneBuilder.PlaceCar(carLayer, definition, start, facing);
+            // Lap timing: the centreline as the timer's measure of progress, start line at 0.
+            var path = root.AddComponent<TrackPath>();
+            path.trackName = track.name;
+            path.centre = centre;
+            path.line = line;
+            path.widthLeft = track.centerline.width_left;
+            path.widthRight = track.centerline.width_right;
+            path.sampleSpacing = track.sample_spacing_m;
+            path.lengthM = track.length_m;
+            path.referenceLapSeconds = ReferenceLaps.TryGetValue(circuit, out float reference) ? reference : 0f;
+            var timer = car.AddComponent<LapTimer>();
+            var timerSettings = new SerializedObject(timer);
+            timerSettings.FindProperty("car").objectReferenceValue = car.GetComponent<Rigidbody>();
+            timerSettings.FindProperty("track").objectReferenceValue = path;
+            timerSettings.ApplyModifiedPropertiesWithoutUndo();
+
+            // R recovers onto the track where the car is, rather than back to the grid.
+            var recovery = car.AddComponent<TrackRecovery>();
+            var recoverySettings = new SerializedObject(recovery);
+            recoverySettings.FindProperty("car").objectReferenceValue = car.GetComponent<CarController>();
+            recoverySettings.FindProperty("track").objectReferenceValue = path;
+            recoverySettings.FindProperty("cgHeight").floatValue = definition.cgHeight;
+            recoverySettings.ApplyModifiedPropertiesWithoutUndo();
+
+            // The AI, in the slots in front, each its own colour. RaceDirector drives them.
+            var tyreMaterial = SkidpadSceneBuilder.EnsureMaterial(SkidpadSceneBuilder.TyreMaterialPath, new Color(0.08f, 0.08f, 0.08f), null, Vector2.one);
+            var cars = new List<CarController> { car.GetComponent<CarController>() };
+            var aiCars = new CarController[AiCars];
+            for (int slot = 0; slot < AiCars; slot++)
+            {
+                GameObject ai = SkidpadSceneBuilder.BuildCar(carLayer, definition, withDriver: false);
+                ai.name = $"AI {slot + 1}";
+                var (position, rotation) = GridSlot(slot, line, lineRight, track.sample_spacing_m, definition.cgHeight);
+                ai.transform.SetPositionAndRotation(position, rotation);
+                var body = SkidpadSceneBuilder.EnsureMaterial($"Assets/Materials/AiBody{slot + 1}.mat", AiColours[slot % AiColours.Length], null, Vector2.one);
+                foreach (var r in ai.GetComponentsInChildren<Renderer>())
+                    r.sharedMaterial = r.name == "Body" ? body : tyreMaterial;
+                aiCars[slot] = ai.GetComponent<CarController>();
+                cars.Add(aiCars[slot]);
+            }
+
+            var director = root.AddComponent<RaceDirector>();
+            var directorSettings = new SerializedObject(director);
+            directorSettings.FindProperty("track").objectReferenceValue = path;
+            directorSettings.FindProperty("player").objectReferenceValue = car.GetComponent<CarController>();
+            var aiList = directorSettings.FindProperty("aiCars");
+            aiList.arraySize = AiCars;
+            for (int i = 0; i < AiCars; i++) aiList.GetArrayElementAtIndex(i).objectReferenceValue = aiCars[i];
+            directorSettings.ApplyModifiedPropertiesWithoutUndo();
+
+            // The circuit map in the corner, the player first.
+            var map = new SerializedObject(root.AddComponent<MiniMap>());
+            map.FindProperty("track").objectReferenceValue = path;
+            var mapCars = map.FindProperty("cars");
+            mapCars.arraySize = cars.Count;
+            for (int i = 0; i < cars.Count; i++) mapCars.GetArrayElementAtIndex(i).objectReferenceValue = cars[i].transform;
+            map.ApplyModifiedPropertiesWithoutUndo();
+
+            foreach (CarController each in cars)
+            {
+                var controller = new SerializedObject(each);
+                var ground = controller.FindProperty("groundLayers");
+                ground.intValue &= ~(1 << barrierLayer);
+                controller.ApplyModifiedPropertiesWithoutUndo();
+                if ((ground.intValue & (1 << barrierLayer)) != 0)
+                    throw new InvalidOperationException("The wheels would read the barrier as ground.");
+            }
+
+            // A lap spans kilometres; the default 1 km far plane cuts it off in the distance.
+            var camera = Camera.main;
+            if (camera != null) camera.farClipPlane = 5000f;
+
+            if (road.GetComponent<MeshCollider>().sharedMaterial != asphalt)
+                throw new InvalidOperationException("Road has lost its Asphalt material.");
+
+            string scenePath = $"Assets/Scenes/Track {track.name}.unity";
+            Directory.CreateDirectory(Path.GetDirectoryName(scenePath));
+            EditorSceneManager.SaveScene(scene, scenePath);
+            SkidpadSceneBuilder.AddToBuildSettings(scenePath);
+            Selection.activeGameObject = car;
+            Debug.Log($"{track.name} built at {scenePath}: {n} samples, {Length(centre):0} m of road, " +
+                      $"{Max(track.centerline.z) - floor:0} m of climb. {AiCars} AI on the grid ahead of you. Press Play; the AI go when you do.");
+        }
+
+        /// <summary>Grid slot <paramref name="slot"/>, 0 being pole: on the racing line behind the
+        /// start, to one side of it, pointing along it, CgHeight plus a few centimetres up.</summary>
+        static (Vector3, Quaternion) GridSlot(int slot, Vector3[] line, Vector3[] lineRight, float spacing, float cgHeight)
+        {
+            int n = line.Length;
+            float back = (slot / 2) * RowGapM + RowGapM;
+            float lateral = slot % 2 == 0 ? -GridLateralM : GridLateralM;
+            int index = ((-Mathf.RoundToInt(back / spacing)) % n + n) % n;
+            Vector3 position = line[index] + lineRight[index] * lateral + Vector3.up * (cgHeight + 0.05f);
+            Vector3 heading = line[(index + 1) % n] - line[(index - 1 + n) % n];
+            heading.y = 0f;
+            return (position, Quaternion.LookRotation(heading.normalized, Vector3.up));
+        }
+
+        static void Check(TrackFile track, string circuit)
+        {
+            int n = track?.centerline?.x?.Length ?? 0;
+            if (n < 3)
+                throw new InvalidDataException($"{circuit}.json has no centreline.");
+            if (track.centerline.y.Length != n || track.centerline.z.Length != n
+                || track.centerline.width_left.Length != n || track.centerline.width_right.Length != n
+                || track.racing_line.x.Length != n || track.racing_line.y.Length != n || track.racing_line.z.Length != n)
+                throw new InvalidDataException(
+                    $"{circuit}.json: centreline and racing line arrays differ in length; they are indexed together.");
+        }
+
+        /// <summary>ENU to Unity, (x, y, z) to (x, z, y), with the lowest point of the lap at y = 0.</summary>
+        static Vector3[] Points(Polyline p, float floor)
+        {
+            var points = new Vector3[p.x.Length];
+            for (int i = 0; i < points.Length; i++) points[i] = new Vector3(p.x[i], p.z[i] - floor, p.y[i]);
+            return points;
+        }
+
+        /// <summary>The horizontal direction to the right of travel at each sample, from its
+        /// neighbours either side, as the harness measures it (TrackData.Tangent and Right).</summary>
+        static Vector3[] RightOf(Vector3[] path)
+        {
+            int n = path.Length;
+            var right = new Vector3[n];
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 d = path[(i + 1) % n] - path[(i - 1 + n) % n];
+                d.y = 0f;
+                d.Normalize();
+                right[i] = new Vector3(d.z, 0f, -d.x);
+            }
+            return right;
+        }
+
+        /// <summary>A closed strip between two edges, left then right in the direction of
+        /// travel, with its faces turned upwards and a collider if it is driven on.</summary>
+        static GameObject Strip(string name, GameObject parent, Vector3[] left, Vector3[] right,
+                                Material material, PhysicsMaterial surface)
+        {
+            int n = left.Length;
+            var vertices = new Vector3[n * 2];
+            var uv = new Vector2[n * 2];
+            float along = 0f;
+            for (int i = 0; i < n; i++)
+            {
+                if (i > 0) along += Vector3.Distance(left[i], left[i - 1]);
+                vertices[2 * i] = left[i];
+                vertices[2 * i + 1] = right[i];
+                uv[2 * i] = new Vector2(0f, along * 0.1f);
+                uv[2 * i + 1] = new Vector2(1f, along * 0.1f);
+            }
+
+            var triangles = new List<int>(n * 6);
+            for (int i = 0; i < n; i++)
+            {
+                int a = 2 * i, b = 2 * i + 1, c = 2 * ((i + 1) % n), d = 2 * ((i + 1) % n) + 1;
+                triangles.AddRange(new[] { a, c, b, b, c, d });
+            }
+
+            // Winding decides which side is visible and which way the collider faces. Rather
+            // than trust the arithmetic for a left-handed engine, look at the first triangle
+            // and flip the lot if it points down.
+            Vector3 normal = Vector3.Cross(vertices[triangles[1]] - vertices[triangles[0]],
+                                           vertices[triangles[2]] - vertices[triangles[0]]);
+            if (normal.y < 0f)
+                for (int t = 0; t < triangles.Count; t += 3)
+                    (triangles[t + 1], triangles[t + 2]) = (triangles[t + 2], triangles[t + 1]);
+
+            var mesh = new Mesh { name = name, vertices = vertices, uv = uv };
+            mesh.indexFormat = vertices.Length > 65000 ? UnityEngine.Rendering.IndexFormat.UInt32
+                                                       : UnityEngine.Rendering.IndexFormat.UInt16;
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+
+            var go = new GameObject(name);
+            go.transform.SetParent(parent.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = material;
+            if (surface != null)
+            {
+                var collider = go.AddComponent<MeshCollider>();
+                collider.sharedMesh = mesh;
+                collider.sharedMaterial = surface;
+            }
+            return go;
+        }
+
+        /// <summary>
+        /// A flat arrowhead every ArrowEverySamples along the centreline, 4 m long and 3 m
+        /// wide, pointing along the lap. Each corner takes its height from the sample nearest
+        /// it, so the arrow lies on a sloping road instead of cutting into it, and sits 8 cm up.
+        /// </summary>
+        static void Arrows(GameObject parent, Vector3[] centre, Vector3[] right, Material material)
+        {
+            int n = centre.Length;
+            var vertices = new List<Vector3>();
+            var triangles = new List<int>();
+            Vector3 lift = Vector3.up * 0.08f;
+            for (int i = ArrowEverySamples; i < n - 2; i += ArrowEverySamples)
+            {
+                Vector3 along = new Vector3(-right[i].z, 0f, right[i].x);   // right rotated back to forward
+                Vector3 tip = centre[i] + along * 2f;
+                tip.y = centre[i + 1].y;
+                Vector3 baseCentre = centre[i] - along * 2f;
+                baseCentre.y = centre[i - 1].y;
+                int first = vertices.Count;
+                vertices.Add(tip + lift);
+                vertices.Add(baseCentre - right[i] * 1.5f + lift);
+                vertices.Add(baseCentre + right[i] * 1.5f + lift);
+                triangles.AddRange(new[] { first, first + 1, first + 2 });
+            }
+
+            // Face up, whichever way the arithmetic came out in a left-handed engine.
+            Vector3 normal = Vector3.Cross(vertices[1] - vertices[0], vertices[2] - vertices[0]);
+            if (normal.y < 0f)
+                for (int t = 0; t < triangles.Count; t += 3)
+                    (triangles[t + 1], triangles[t + 2]) = (triangles[t + 2], triangles[t + 1]);
+
+            var mesh = new Mesh { name = "Direction Arrows" };
+            mesh.SetVertices(vertices);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            var go = new GameObject("Direction Arrows");
+            go.transform.SetParent(parent.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = material;
+        }
+
+        /// <summary>
+        /// A vertical wall along <paramref name="edge"/>, facing the track, which lies on the
+        /// side <paramref name="inward"/> times <paramref name="right"/>. Its foot is sunk
+        /// BarrierFootM below the edge so that no gap opens where the ground rises and falls
+        /// between samples, and it has a top so it reads as a wall rather than a sheet.
+        /// </summary>
+        static void Wall(string name, GameObject parent, Vector3[] edge, Vector3[] right, float inward,
+                         Material material, PhysicsMaterial surface, int layer)
+        {
+            int n = edge.Length;
+            const float thickness = 0.4f;
+            // Per sample: inner foot, inner top, outer top, outer foot.
+            var vertices = new Vector3[n * 4];
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 outward = -right[i] * inward * thickness;
+                vertices[4 * i] = edge[i] + Vector3.down * BarrierFootM;
+                vertices[4 * i + 1] = edge[i] + Vector3.up * BarrierHeightM;
+                vertices[4 * i + 2] = edge[i] + outward + Vector3.up * BarrierHeightM;
+                vertices[4 * i + 3] = edge[i] + outward + Vector3.down * BarrierFootM;
+            }
+
+            var triangles = new List<int>(n * 18);
+            for (int i = 0; i < n; i++)
+            {
+                int a = 4 * i, b = 4 * ((i + 1) % n);
+                for (int f = 0; f < 3; f++)   // inner face, top, outer face
+                    triangles.AddRange(new[] { a + f, b + f, a + f + 1, a + f + 1, b + f, b + f + 1 });
+            }
+
+            // The inner face must face the track. Check its first triangle against the inward
+            // direction and flip everything if it faces away; the other faces follow.
+            Vector3 normal = Vector3.Cross(vertices[triangles[1]] - vertices[triangles[0]],
+                                           vertices[triangles[2]] - vertices[triangles[0]]);
+            if (Vector3.Dot(normal, right[0] * inward) < 0f)
+                for (int t = 0; t < triangles.Count; t += 3)
+                    (triangles[t + 1], triangles[t + 2]) = (triangles[t + 2], triangles[t + 1]);
+
+            var mesh = new Mesh { name = name, indexFormat = UnityEngine.Rendering.IndexFormat.UInt32, vertices = vertices };
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+
+            var go = new GameObject(name) { layer = layer };
+            go.transform.SetParent(parent.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = material;
+            var collider = go.AddComponent<MeshCollider>();
+            collider.sharedMesh = mesh;
+            collider.sharedMaterial = surface;
+        }
+
+        /// <summary>
+        /// Some friction and no bounce, combined at the minimum. The wall started frictionless,
+        /// so a car touching it glanced along instead of snagging, but then nothing slowed a car
+        /// pinned to it: one ran along the Monza wall at 140 km/h for ten seconds with full lock
+        /// asked for, the wall holding its rear so it could not turn away. At 0.3 sliding along
+        /// the wall scrubs speed, and slower the grass can turn the car.
+        ///
+        /// Written on every build, not only when the asset is missing, so a change here reaches
+        /// a project built before it.
+        /// </summary>
+        static void EnsureBarrierPhysics()
+        {
+            var barrier = LoadOrCreate(BarrierPhysicsPath, "Barrier");
+            barrier.dynamicFriction = 0.3f;
+            barrier.staticFriction = 0.3f;
+            barrier.bounciness = 0f;
+            barrier.frictionCombine = PhysicsMaterialCombine.Minimum;
+            barrier.bounceCombine = PhysicsMaterialCombine.Minimum;
+            EditorUtility.SetDirty(barrier);
+        }
+
+        /// <summary>Grass grips at 0.45 of asphalt: enough to steer back onto the road from
+        /// the verge, which at 0.35 was a struggle, and still well short of the road.</summary>
+        static void EnsureGrassPhysics()
+        {
+            var grass = LoadOrCreate(GrassPhysicsPath, "Grass");
+            grass.dynamicFriction = 0.45f;
+            grass.staticFriction = 0.45f;
+            EditorUtility.SetDirty(grass);
+        }
+
+        static PhysicsMaterial LoadOrCreate(string path, string name)
+        {
+            var material = AssetDatabase.LoadAssetAtPath<PhysicsMaterial>(path);
+            if (material != null) return material;
+            material = new PhysicsMaterial(name);
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            AssetDatabase.CreateAsset(material, path);
+            return material;
+        }
+
+        static float Min(float[] v) { float m = float.MaxValue; foreach (float x in v) m = Mathf.Min(m, x); return m; }
+        static float Max(float[] v) { float m = float.MinValue; foreach (float x in v) m = Mathf.Max(m, x); return m; }
+        static float Length(Vector3[] p) { float l = 0f; for (int i = 0; i < p.Length; i++) l += Vector3.Distance(p[i], p[(i + 1) % p.Length]); return l; }
+    }
+}

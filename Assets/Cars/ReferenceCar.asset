@@ -1,0 +1,108 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 40dda700849e8e64e9bcc8ab971043e6, type: 3}
+  m_Name: ReferenceCar
+  m_EditorClassIdentifier: Assembly-CSharp::CarRace.UnityGame.CarDefinition
+  carName: Reference Sports Car
+  mass: 1500
+  frontWeightBias: 0.48
+  wheelbase: 2.65
+  trackWidth: 1.6
+  cgHeight: 0.45
+  inertia: {x: 600, y: 2400, z: 500}
+  springRateFront: 55000
+  springRateRear: 62000
+  damperBumpFront: 4200
+  damperReboundFront: 6300
+  damperBumpRear: 4600
+  damperReboundRear: 6900
+  antiRollFront: 18000
+  antiRollRear: 14000
+  maxDamperForce: 18000
+  rollCentreHeightFront: 0.09
+  rollCentreHeightRear: 0.13
+  suspensionRestLength: 0.25
+  suspensionTravel: 0.18
+  tyreFront:
+    mu: 1.1
+    latB: 18
+    latC: 1.3
+    latE: 0.97
+    longB: 12
+    longC: 1.65
+    longE: 0.9
+    loadSensitivity: 0.2
+    nominalLoad: 3700
+    relaxationLength: 0.4
+    radius: 0.34
+    inertia: 1.4
+  tyreRear:
+    mu: 1.1
+    latB: 18
+    latC: 1.3
+    latE: 0.97
+    longB: 12
+    longC: 1.65
+    longE: 0.9
+    loadSensitivity: 0.2
+    nominalLoad: 3700
+    relaxationLength: 0.4
+    radius: 0.34
+    inertia: 1.4
+  torqueCurve:
+  - rpm: 900
+    newtonMetres: 260
+  - rpm: 2000
+    newtonMetres: 380
+  - rpm: 3000
+    newtonMetres: 450
+  - rpm: 4000
+    newtonMetres: 490
+  - rpm: 5000
+    newtonMetres: 500
+  - rpm: 6000
+    newtonMetres: 480
+  - rpm: 7000
+    newtonMetres: 430
+  - rpm: 7600
+    newtonMetres: 380
+  idleRpm: 900
+  revLimitRpm: 7600
+  engineInertia: 0.22
+  engineBrakingTorque: 45
+  gearRatios:
+  - 3.6
+  - 2.3
+  - 1.7
+  - 1.32
+  - 1.08
+  - 0.88
+  reverseRatio: 3.2
+  finalDrive: 3.44
+  drivetrainEfficiency: 0.88
+  shiftTimeSeconds: 0.08
+  drive: 0
+  clutchTorqueCapacity: 300
+  clutchLockRpm: 2600
+  launchRpm: 3600
+  diffPreloadTorque: 60
+  diffPowerRamp: 0.35
+  diffCoastRamp: 0.15
+  maxBrakeTorque: 9000
+  brakeBias: 0.62
+  handbrakeTorque: 2600
+  dragCdA: 0.67
+  liftFrontClA: 0.12
+  liftRearClA: 0.2
+  maxSteerAngleDegrees: 33
+  steerFalloffSpeed: 42
+  steerRatePerSecond: 3.2
