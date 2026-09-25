@@ -815,7 +815,7 @@ MonoBehaviour:
   - scene: Track Ise Bay Circuit
     displayName: Ise Bay Circuit
     theme: Coast
-    lengthKm: 5.8145313
+    lengthKm: 5.8145137
     outline:
     - {x: 0.20211942, y: 0.58798766}
     - {x: 0.21361761, y: 0.58387864}
