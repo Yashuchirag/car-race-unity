@@ -1,0 +1,27 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 4d7016bdf8c8e1040a00f594a983aefd, type: 3}
+  m_Name: CarDesigns
+  m_EditorClassIdentifier: Assembly-CSharp::CarRace.UnityGame.CarDesigns
+  designs:
+  - name: GT
+    body: {fileID: 4300000, guid: c2ee82456acd8e54dac0ce7d7a9b8488, type: 2}
+    details: {fileID: 4300000, guid: 2318c6950970b9f43b50686cb31c3eba, type: 2}
+  - name: Muscle
+    body: {fileID: 4300000, guid: 5aa487243357b0a4290e62e03c262d17, type: 2}
+    details: {fileID: 4300000, guid: 53b7234c6e3eb134ab2d4f5d89d6f415, type: 2}
+  - name: Supercar
+    body: {fileID: 4300000, guid: c6576fe5af365cd46947bce7e0a3a22a, type: 2}
+    details: {fileID: 4300000, guid: d6527486f935d3945bd68b0657303968, type: 2}
+  - name: Hot Hatch
+    body: {fileID: 4300000, guid: c42c8327e1ac6c544906dcb39e2e2e0c, type: 2}
+    details: {fileID: 4300000, guid: 59aea628aec4b56428a9622eea4f5435, type: 2}
