@@ -6,8 +6,8 @@ using CarRace.Vehicle;
 namespace CarRace.Track
 {
     /// <summary>
-    /// Drives a car along the racing line: pure pursuit for steering, a PI controller on
-    /// the speed plan for throttle and brake.
+    /// Drives a car along the racing line, or a passing lane (Lane): pure pursuit for
+    /// steering, a PI controller on the speed plan for throttle and brake.
     ///
     /// It knows nothing about other cars. Everything to do with racing one lives in
     /// RaceDriver, which steers this by moving the line it aims at and capping the speed it
@@ -33,6 +33,23 @@ namespace CarRace.Track
         /// error fed straight to the wheel.</summary>
         public float HeadingGain = 0.7f;
 
+        /// <summary>
+        /// A slow correction for a steady offset from the line, radians of lock per metre-second,
+        /// capped at CrossTrackIntegralMaxRad. The feedforward steers for the road's curvature
+        /// alone, and at speed a car needs a little more lock than that: in Unity every AI ran a
+        /// steady metre wide through every fast bend, and at Ise Bay's fastest that grew to four,
+        /// onto the verge, where it spun. Small and slow on purpose: at five times this, capped
+        /// at 2 degrees, it wound the car into a weave of 6 m either side at 180 km/h.
+        /// </summary>
+        public float CrossTrackIntegralGain = 0.004f;
+        public float CrossTrackIntegralMaxRad = 0.01f;
+
+        /// <summary>
+        /// Running wide, on the outside of a bend by more than a metre, it asks for this much
+        /// less speed per metre beyond that, as a driver lifts to tighten the line.
+        /// </summary>
+        public float WideLiftPerM = 0.04f;
+
         /// <summary>Seconds of travel to look ahead for a lower speed limit, covering the
         /// lag between asking for the brakes and the car slowing down.</summary>
         public float ReactionSeconds = 0.5f;
@@ -49,9 +66,58 @@ namespace CarRace.Track
         /// second car is given somewhere else to be.</summary>
         public float LineOffsetM;
 
+        /// <summary>
+        /// A passing lane to drive instead of the racing line: -1 the left lane, +1 the right,
+        /// 0 the racing line. The car moves between them with the point it aims at going no
+        /// faster sideways than LaneRateMs, blending the curvature it steers for and the plan
+        /// it keeps to with it, and on the way out of a lane back onto the line keeps the
+        /// lane's side until it is there. A fixed time for the change instead moved the aim
+        /// 7 m in 1.4 s where a lane was far from the line, and at 190 km/h the car could not
+        /// follow it. At 2.2 m/s the headless races had 40 spins, at 1.5 m/s 22, with more
+        /// passes made.
+        /// </summary>
+        public int Lane;
+        public float LaneRateMs = 1.5f;
+
+        /// <summary>How far into a lane the car is, 0 on the racing line, 1 in the lane.</summary>
+        public float LaneBlend => _laneBlend;
+        public int LaneSide => _laneSide;
+
         /// <summary>Ceiling on the speed asked for, whatever the plan says. Negative means
         /// no cap. This is how a car behind is made to sit behind.</summary>
         public float SpeedCapMs = -1f;
+
+        /// <summary>
+        /// Grip of the surface under the car, its wheels' average, 1 on asphalt and 0.45 on
+        /// grass; set by whoever owns the car before each Drive. Below OffRoadGrip the car is
+        /// off the road: it asks for the plan's speed scaled to what the grip will carry round
+        /// the same curve, the square root of the grip, and steers back towards its line at no
+        /// more than RejoinAngleDeg. On the plan's asphalt speed an AI on the grass could not
+        /// turn and slid on into the wall; aimed straight back at the road it spun where the
+        /// grass met the asphalt.
+        /// </summary>
+        public float SurfaceGrip = 1f;
+        public float RejoinAngleDeg = 20f;
+
+        /// <summary>
+        /// Off the road means three wheels or more on the grass: an average grip under this.
+        /// At 0.9, two wheels over the edge of a fast bend counted, the speed asked for fell by
+        /// a sixth in a few metres, and the full brake that asked for spun the car.
+        /// </summary>
+        public float OffRoadGrip = 0.65f;
+
+        /// <summary>
+        /// The car's cornering grip, m/s^2, what it can actually hold rather than what the
+        /// plan uses; set by the driver that owns it. With it the brake is kept within the
+        /// friction ellipse: while the tyres are cornering at a share u of this, the pedal goes
+        /// no further than the square root of 1 - u^2.
+        /// </summary>
+        public float LateralGripMs2 = 9f;
+
+        /// <summary>How fast the brake pedal may go down, per second. A driver squeezes the
+        /// brake rather than stamping on it: from nothing to full in a step, mid-bend, is how
+        /// a car at the limit loses its rear.</summary>
+        public float BrakeSqueezePerS = 6f;
 
         /// <summary>Where on the line the car is, and how many times it has been round.</summary>
         public int Index { get; private set; }
@@ -82,19 +148,26 @@ namespace CarRace.Track
         /// field's worth of overtaking and avoidance logic ran on zeros and looked merely
         /// badly tuned.
         /// </summary>
-        public float LateralFromLineM => LineOffsetM + LineErrorM;
+        public float LateralFromLineM { get; private set; }
         public float HeadingErrorDeg { get; private set; }
 
         /// <summary>How much of the driver is currently busy catching a slide, 0 to 1.</summary>
         public float Recovering { get; private set; }
 
         float _speedIntegral;
+        float _crossIntegral;
+        float _wide;
+        float _brake;
+        float _laneBlend;
+        int _laneSide = 1;
+        readonly float[][] _lanePlans;
 
-        public PathDriver(TrackData track, float[] plan, CarConfig car)
+        public PathDriver(TrackData track, float[] plan, CarConfig car, float[][] lanePlans = null)
         {
             _track = track;
             _plan = plan;
             _car = car;
+            _lanePlans = lanePlans;
         }
 
         /// <summary>Distance covered since the start, in metres, laps included.</summary>
@@ -102,6 +175,10 @@ namespace CarRace.Track
 
         /// <summary>What the plan asks for at a sample, before any cap or offset.</summary>
         public float PlanAt(int index) => _plan[_track.Wrap(index)];
+
+        /// <summary>What a passing lane's plan asks for at a sample: side -1 left, +1 right.</summary>
+        public float LanePlanAt(int side, int index) =>
+            _lanePlans != null ? _lanePlans[side > 0 ? 1 : 0][_track.Wrap(index)] : PlanAt(index);
 
         /// <summary>The whole plan, read only, for a driver weighing its plan against this one.</summary>
         public IReadOnlyList<float> Plan => _plan;
@@ -118,9 +195,14 @@ namespace CarRace.Track
             _speedIntegral = 0f;
         }
 
+        float _dt;
+
         public VehicleInputs Drive(in BodyState body, float dt)
         {
+            _dt = dt;
             AdvanceAlongLine(body.Position);
+            MoveBetweenLanes(dt);
+            LateralFromLineM = _track.LateralOffset(_track.Line, Index, body.Position);
 
             float speed = Vector3.Dot(body.Velocity, body.Forward);
             float sideslip = Sideslip(body);
@@ -141,7 +223,7 @@ namespace CarRace.Track
             return new VehicleInputs
             {
                 Steer = SteerInput(wheelAngle, speed),
-                Throttle = throttle * (1f - Recovering),
+                Throttle = throttle * (1f - Recovering) * TractionShare(sideslip),
                 Brake = brake * (1f - 0.5f * Recovering),
                 Handbrake = 0f,
                 Clutch = false,
@@ -159,6 +241,57 @@ namespace CarRace.Track
         }
 
         static float Lerp(float a, float b, float t) => a + (b - a) * t;
+
+        /// <summary>
+        /// Power eased off as the car starts to slide, all of it below TractionFromDeg of
+        /// sideslip and none by RecoveryStartDeg, where catching the slide takes over: the
+        /// traction control a player has. Between the two the driver used to floor it, and a
+        /// car sliding 9 degrees at 150 km/h on full throttle fishtailed into a spin in the
+        /// middle of a sixteen car pack.
+        /// </summary>
+        float TractionShare(float sideslip)
+        {
+            float degrees = MathF.Abs(sideslip) * 180f / MathF.PI;
+            return 1f - Clamp((degrees - TractionFromDeg) / MathF.Max(RecoveryStartDeg - TractionFromDeg, 1f), 0f, 1f);
+        }
+
+        public float TractionFromDeg = 4f;
+
+        /// <summary>Into the lane asked for, or back out to the line, at a steady rate. A
+        /// change of side goes back to the line first.</summary>
+        void MoveBetweenLanes(float dt)
+        {
+            if (_lanePlans == null || _track.LanePoints == null) { _laneBlend = 0f; return; }
+            int i = Index;
+            Vector3 racing = _track.Line[i] + TrackData.Right(_track.Tangent(_track.Line, i)) * LineOffsetM;
+            Vector3 apart = _track.LanePoints[LaneArray][i] - racing;
+            apart.Y = 0f;
+            float step = LaneRateMs * dt / MathF.Max(apart.Length(), 0.5f);
+            bool wanted = Lane != 0 && (Lane > 0 ? 1 : -1) == _laneSide;
+            if (Lane != 0 && _laneBlend <= 0f) { _laneSide = Lane > 0 ? 1 : -1; wanted = true; }
+            _laneBlend = Clamp(_laneBlend + (wanted ? step : -step), 0f, 1f);
+        }
+
+        int LaneArray => _laneSide > 0 ? 1 : 0;
+
+        /// <summary>The point the car aims at for a sample: the racing line, shifted by
+        /// LineOffsetM, blended towards the lane it is moving into.</summary>
+        Vector3 AimAt(int index)
+        {
+            index = _track.Wrap(index);
+            Vector3 racing = _track.Line[index] + TrackData.Right(_track.Tangent(_track.Line, index)) * LineOffsetM;
+            return _laneBlend > 0f ? Vector3.Lerp(racing, _track.LanePoints[LaneArray][index], _laneBlend) : racing;
+        }
+
+        /// <summary>The plan where the car is going: the racing line's, the lane's once in it,
+        /// and in between the slower of the two, since the car is on neither.</summary>
+        float PlanFor(int index)
+        {
+            index = _track.Wrap(index);
+            if (_laneBlend <= 0f) return _plan[index];
+            float lane = _lanePlans[LaneArray][index];
+            return _laneBlend >= 1f ? lane : MathF.Min(_plan[index], lane);
+        }
 
         /// <summary>
         /// Nearest sample, searched forward only from the last one. A search over the whole
@@ -201,10 +334,14 @@ namespace CarRace.Track
         {
             int lead = _track.Wrap(Index + (int)MathF.Round(
                 FeedforwardSeconds * MathF.Abs(speed) / _track.SampleSpacingM));
-            float roadCurvature = _track.LineCurvature[lead];
+            float roadCurvature = _laneBlend > 0f
+                ? Lerp(_track.LineCurvature[lead], _track.LaneCurvature[LaneArray][lead], _laneBlend)
+                : _track.LineCurvature[lead];
 
-            Vector3 tangent = _track.Tangent(_track.Line, Index);
-            Vector3 aimPoint = _track.Line[Index] + TrackData.Right(tangent) * LineOffsetM;
+            Vector3 tangent = AimAt(Index + 1) - AimAt(Index - 1);
+            tangent.Y = 0f;
+            tangent = tangent.LengthSquared() > 1e-8f ? Vector3.Normalize(tangent) : _track.Tangent(_track.Line, Index);
+            Vector3 aimPoint = AimAt(Index);
 
             // Error measured at the front axle, not at the centre of mass. This is the
             // Stanley form, and the axle is ahead of the mass, so the error it sees already
@@ -222,9 +359,26 @@ namespace CarRace.Track
             float headingError = MathF.Atan2(Vector3.Dot(forward, TrackData.Right(tangent)),
                                              Vector3.Dot(forward, tangent));
 
+            float correction = MathF.Atan(CrossTrackGain * crossTrack / (MathF.Abs(speed) + 2f));
+            if (SurfaceGrip < OffRoadGrip)
+            {
+                float most = RejoinAngleDeg * MathF.PI / 180f;
+                correction = Clamp(correction, -most, most);
+            }
+            // The integral only while driving normally at speed, and dropped while catching a
+            // slide, so a spin does not wind it up.
+            if (Recovering > 0f || MathF.Abs(speed) < 10f) _crossIntegral = 0f;
+            else _crossIntegral = Clamp(_crossIntegral + CrossTrackIntegralGain * crossTrack * _dt,
+                                        -CrossTrackIntegralMaxRad, CrossTrackIntegralMaxRad);
+
+            // How far wide of the line it is, on the outside of the bend: a right-hand bend's
+            // outside is the left, which is a negative cross-track.
+            _wide = MathF.Max(0f, -MathF.Sign(roadCurvature) * crossTrack - 1f);
+
             float wheelAngle = MathF.Atan(roadCurvature * _car.Wheelbase)
                              - HeadingGain * headingError
-                             - MathF.Atan(CrossTrackGain * crossTrack / (MathF.Abs(speed) + 2f));
+                             - correction
+                             - _crossIntegral;
 
             LineErrorM = crossTrack;
             HeadingErrorDeg = headingError * 180f / MathF.PI;
@@ -246,7 +400,9 @@ namespace CarRace.Track
 
         float Throttle(float speed, float dt, out float brake)
         {
-            PlannedSpeedMs = PlannedSpeed(speed) * OffsetSpeedScale();
+            PlannedSpeedMs = PlannedSpeed(speed) * OffsetSpeedScale()
+                           * MathF.Max(0.7f, 1f - WideLiftPerM * _wide)
+                           * (SurfaceGrip < OffRoadGrip ? MathF.Sqrt(Clamp(SurfaceGrip, 0.1f, 1f)) : 1f);
             TargetSpeedMs = SpeedCapMs >= 0f && PlannedSpeedMs > SpeedCapMs
                 ? SpeedCapMs : PlannedSpeedMs;
 
@@ -265,10 +421,23 @@ namespace CarRace.Track
             if (demand >= 0f)
             {
                 brake = 0f;
+                _brake = 0f;
                 return MathF.Min(demand, 1f);
             }
 
             brake = MathF.Min(-demand, 1f);
+
+            // For the road only. Braking for a car ahead, held to a speed cap, is not
+            // squeezed: kept gentle there it arrived in the back of the other car.
+            bool forTheRoad = !(SpeedCapMs >= 0f && SpeedCapMs < PlannedSpeedMs);
+            if (forTheRoad)
+            {
+                float lateralUse = speed * speed * MathF.Abs(_track.LineCurvature[Index]) / MathF.Max(LateralGripMs2, 1f);
+                if (lateralUse > 0.95f) lateralUse = 0.95f;
+                brake = MathF.Min(brake, MathF.Sqrt(1f - lateralUse * lateralUse));
+                brake = MathF.Min(brake, _brake + BrakeSqueezePerS * dt);
+            }
+            _brake = brake;
             return 0f;
         }
 
@@ -280,10 +449,10 @@ namespace CarRace.Track
         float PlannedSpeed(float speed)
         {
             int reach = (int)MathF.Round(ReactionSeconds * MathF.Abs(speed) / _track.SampleSpacingM);
-            float lowest = _plan[Index];
+            float lowest = PlanFor(Index);
             for (int step = 1; step <= reach; step++)
             {
-                float candidate = _plan[_track.Wrap(Index + step)];
+                float candidate = PlanFor(Index + step);
                 if (candidate < lowest) lowest = candidate;
             }
             return lowest;
