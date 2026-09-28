@@ -2271,7 +2271,7 @@ MonoBehaviour:
   hoodOffset: {x: 0, y: 1.15, z: 0.45}
   cockpitOffset: {x: -0.36, y: 1.05, z: -0.25}
   baseFov: 62
-  fovGainAtTopSpeed: 22
+  fovGainAtTopSpeed: 8
   shakeFromSpeed: 27.777779
   shakeAtTopSpeed: 0.05
   shakeHz: 11
