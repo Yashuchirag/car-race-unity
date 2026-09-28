@@ -37,9 +37,9 @@ simulation code.
 
 | | Keyboard | Controller |
 |---|---|---|
-| Steer | A / D | Left stick |
-| Throttle | W | Right trigger |
-| Brake (hold at a standstill to reverse) | S | Left trigger |
+| Steer | A / D or Left / Right arrows | Left stick |
+| Throttle | W or Up arrow | Right trigger |
+| Brake (hold at a standstill to reverse) | S or Down arrow | Left trigger |
 | Handbrake | Space | A |
 | Shift up / down (manual gearbox) | E / Q | RB / LB |
 | Back onto the track | R | View |
