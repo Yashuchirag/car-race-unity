@@ -278,15 +278,40 @@ namespace CarRace.UnityGame
                 float drop = _config.SuspensionRestLength - wheel.Compression;
                 visual.localPosition = new Vector3(attach.X, attach.Y - drop, attach.Z);
 
-                // Euler applies Z, then X, then Y, so the steer angle wraps the spin rather
-                // than the wheel spinning about an already steered axis.
-                visual.localRotation = Quaternion.Euler(_spinDegrees[i],
-                                                        wheel.SteerAngle * Mathf.Rad2Deg, 0f);
+                TurnWheel(visual, _spinDegrees[i], wheel.SteerAngle * Mathf.Rad2Deg);
             }
+        }
+
+        /// <summary>
+        /// Steers a wheel pivot and spins its first child, the wheel itself, which is the same
+        /// turn as the spin inside the steer on one transform, but leaves the brake caliper on
+        /// the pivot steering without spinning. A pivot with no child spins whole, as before.
+        /// </summary>
+        public static void TurnWheel(Transform pivot, float spinDegrees, float steerDegrees)
+        {
+            if (pivot.childCount == 0)
+            {
+                pivot.localRotation = Quaternion.Euler(spinDegrees, steerDegrees, 0f);
+                return;
+            }
+            pivot.localRotation = Quaternion.Euler(0f, steerDegrees, 0f);
+            pivot.GetChild(0).localRotation = Quaternion.Euler(spinDegrees, 0f, 0f);
         }
 
         /// <summary>Puts the car back where it started, at rest.</summary>
         public void Respawn() => PlaceAt(_spawnPosition, _spawnRotation);
+
+        /// <summary>Moves the car to a new start, which Respawn then returns to: a LAN race
+        /// puts each car on the slot the host gave it.</summary>
+        public void PlaceOnGrid(Vector3 position, Quaternion rotation)
+        {
+            _spawnPosition = position;
+            _spawnRotation = rotation;
+            PlaceAt(position, rotation);
+        }
+
+        /// <summary>The wheel meshes, for a RemoteCar to turn when this model is off.</summary>
+        public Transform[] WheelVisuals => wheelVisuals;
 
         /// <summary>
         /// Puts the car back on the track where it is, at rest and pointing the right way, or

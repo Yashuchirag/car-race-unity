@@ -14,14 +14,46 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::CarRace.UnityGame.CarDesigns
   designs:
   - name: GT
-    body: {fileID: 4300000, guid: c2ee82456acd8e54dac0ce7d7a9b8488, type: 2}
-    details: {fileID: 4300000, guid: 2318c6950970b9f43b50686cb31c3eba, type: 2}
+    body: {fileID: 2959467708922500008, guid: 0021084f3637f944f843336cf0ab9457, type: 3}
+    details: {fileID: 2049521110059383518, guid: 0021084f3637f944f843336cf0ab9457, type: 3}
+    interior: {fileID: -729298127850226869, guid: 0021084f3637f944f843336cf0ab9457, type: 3}
+    detailMaterials:
+    - {fileID: 2100000, guid: 65e037eee558f6d4b88c72c4b9892f56, type: 2}
+    - {fileID: 2100000, guid: a23c59b7fc686a04a8294fc9f3d5edda, type: 2}
+    - {fileID: 2100000, guid: f0157a9bfc63adf4a87edc2fbdce2ca7, type: 2}
+    - {fileID: 2100000, guid: 323ce1e93015f7949834364d3767ab52, type: 2}
+    - {fileID: 2100000, guid: d10596a356bc9244aa6c1241b69ba404, type: 2}
+    eye: {x: -0.37, y: 0.57, z: -0.38}
   - name: Muscle
-    body: {fileID: 4300000, guid: 5aa487243357b0a4290e62e03c262d17, type: 2}
-    details: {fileID: 4300000, guid: 53b7234c6e3eb134ab2d4f5d89d6f415, type: 2}
+    body: {fileID: 2959467708922500008, guid: 2818432f4685b24468c075ef9eb34991, type: 3}
+    details: {fileID: 2049521110059383518, guid: 2818432f4685b24468c075ef9eb34991, type: 3}
+    interior: {fileID: -729298127850226869, guid: 2818432f4685b24468c075ef9eb34991, type: 3}
+    detailMaterials:
+    - {fileID: 2100000, guid: 65e037eee558f6d4b88c72c4b9892f56, type: 2}
+    - {fileID: 2100000, guid: a23c59b7fc686a04a8294fc9f3d5edda, type: 2}
+    - {fileID: 2100000, guid: f0157a9bfc63adf4a87edc2fbdce2ca7, type: 2}
+    - {fileID: 2100000, guid: 323ce1e93015f7949834364d3767ab52, type: 2}
+    - {fileID: 2100000, guid: d10596a356bc9244aa6c1241b69ba404, type: 2}
+    eye: {x: -0.37, y: 0.59999996, z: -0.62}
   - name: Supercar
-    body: {fileID: 4300000, guid: c6576fe5af365cd46947bce7e0a3a22a, type: 2}
-    details: {fileID: 4300000, guid: d6527486f935d3945bd68b0657303968, type: 2}
+    body: {fileID: 2959467708922500008, guid: 1cf07e81006d18949a30aead9e99e6a9, type: 3}
+    details: {fileID: 2049521110059383518, guid: 1cf07e81006d18949a30aead9e99e6a9, type: 3}
+    interior: {fileID: -729298127850226869, guid: 1cf07e81006d18949a30aead9e99e6a9, type: 3}
+    detailMaterials:
+    - {fileID: 2100000, guid: 65e037eee558f6d4b88c72c4b9892f56, type: 2}
+    - {fileID: 2100000, guid: a23c59b7fc686a04a8294fc9f3d5edda, type: 2}
+    - {fileID: 2100000, guid: f0157a9bfc63adf4a87edc2fbdce2ca7, type: 2}
+    - {fileID: 2100000, guid: 323ce1e93015f7949834364d3767ab52, type: 2}
+    - {fileID: 2100000, guid: d10596a356bc9244aa6c1241b69ba404, type: 2}
+    eye: {x: -0.37, y: 0.53000003, z: -0.3}
   - name: Hot Hatch
-    body: {fileID: 4300000, guid: c42c8327e1ac6c544906dcb39e2e2e0c, type: 2}
-    details: {fileID: 4300000, guid: 59aea628aec4b56428a9622eea4f5435, type: 2}
+    body: {fileID: 2959467708922500008, guid: 44dfda57032b0b74a9fa21e8a89d2894, type: 3}
+    details: {fileID: 2049521110059383518, guid: 44dfda57032b0b74a9fa21e8a89d2894, type: 3}
+    interior: {fileID: -729298127850226869, guid: 44dfda57032b0b74a9fa21e8a89d2894, type: 3}
+    detailMaterials:
+    - {fileID: 2100000, guid: 65e037eee558f6d4b88c72c4b9892f56, type: 2}
+    - {fileID: 2100000, guid: a23c59b7fc686a04a8294fc9f3d5edda, type: 2}
+    - {fileID: 2100000, guid: f0157a9bfc63adf4a87edc2fbdce2ca7, type: 2}
+    - {fileID: 2100000, guid: 323ce1e93015f7949834364d3767ab52, type: 2}
+    - {fileID: 2100000, guid: d10596a356bc9244aa6c1241b69ba404, type: 2}
+    eye: {x: -0.37, y: 0.72999996, z: -0.25}

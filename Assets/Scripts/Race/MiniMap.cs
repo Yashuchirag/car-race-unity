@@ -45,6 +45,10 @@ namespace CarRace.UnityGame
         float _scale;
         int _px;                   // the map's side in this screen's pixels
 
+        /// <summary>The cars to show, this player's first. A LAN race sets its own field
+        /// before the map starts.</summary>
+        public void SetCars(Transform[] set) => cars = set;
+
         void Start()
         {
             if (track == null || track.centre.Length < 3 || cars.Length == 0 || cars[0] == null) { enabled = false; return; }
@@ -167,6 +171,9 @@ namespace CarRace.UnityGame
 
         void OnGUI()
         {
+            // Display only: draw on the repaint and skip the layout and input events Unity
+            // also sends, which cost as much and draw nothing.
+            if (Event.current.type != EventType.Repaint) return;
             if (!enabled || _map == null || Hud.Hidden) return;
             float margin = Hud.Px(10f);
             var rect = new Rect(margin, Screen.height - _px - margin, _px, _px);
