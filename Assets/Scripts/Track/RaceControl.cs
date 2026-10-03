@@ -140,8 +140,10 @@ namespace CarRace.Track
 
         /// <summary>
         /// Rules on a judged excursion. A cut, or a recovery (R) off the track, costs
-        /// PenaltySeconds at once; running wide at a corner is a warning, under the black and
-        /// white flag, Warnings times, and a penalty every time after that. Any of them makes the
+        /// PenaltySeconds at once; off over the inside of a corner is a warning, under the black
+        /// and white flag, Warnings times, and a penalty every time after that. Running wide, off
+        /// over the outside, costs nothing and leaves the lap valid, but any place gained off the
+        /// track must still be given back. Any of them makes the
         /// lap invalid: the lap the car left the track on, which is the one just completed if it
         /// came back after crossing the line. The PenaltiesToDisqualify-th penalty is the black
         /// flag. Incidents, excursions on a straight, and anything after the flag or a
@@ -150,6 +152,12 @@ namespace CarRace.Track
         public Event Judge(int car, TrackLimits.Kind offence, float time)
         {
             Entry entry = Entries[car];
+            if (offence == TrackLimits.Kind.Wide && !entry.Finished && !entry.Disqualified)
+            {
+                OwePlaces(car, time);
+                entry.OffOnLaps = int.MinValue;
+                return null;
+            }
             if (offence != TrackLimits.Kind.Cut && offence != TrackLimits.Kind.TrackLimits
                 && offence != TrackLimits.Kind.Recovery) return null;
             if (entry.Finished || entry.Disqualified) return null;

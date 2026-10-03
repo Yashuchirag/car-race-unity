@@ -26,9 +26,13 @@ namespace CarRace.Track
     ///   left and where it came back, and at least CutMinimumM less: it went round less of the
     ///   track than anyone staying on it could have;
     ///
-    ///   a track limits offence, a car that ran wide, if it was at a corner: the road turns
-    ///   CornerDegrees or more from CornerLookBackM before it left to where it came back, which
-    ///   takes in running wide at a corner's exit;
+    ///   at a corner (the road turns CornerDegrees or more from CornerLookBackM before it left
+    ///   to where it came back, which takes in a corner's exit), it depends on the side. Where
+    ///   the car went furthest past the edge, the road's bend there (InsideSide, over BendLookM
+    ///   either way) says which edge is the inside. Off over the inside edge is a track limits
+    ///   offence; off over the outside edge is Kind.Wide, no offence, since running wide only
+    ///   loses time. Measured where the car went deepest, a chicane is judged by the part of it
+    ///   the car missed;
     ///
     ///   otherwise nothing: off on a straight, where leaving the road gains nothing, the grass
     ///   only slows the car. Kind.Straight, for the logs.
@@ -39,7 +43,7 @@ namespace CarRace.Track
     /// </summary>
     public sealed class TrackLimits
     {
-        public enum Kind { None, Incident, TrackLimits, Cut, Straight, Recovery }
+        public enum Kind { None, Incident, TrackLimits, Cut, Straight, Recovery, Wide }
 
         /// <summary>How far past the edge a wheel's contact point must be to count as off: about
         /// half a tyre's width, so a tyre still touching the line does not.</summary>
@@ -51,6 +55,8 @@ namespace CarRace.Track
         public const float CutMinimumM = 3f;
         public const float CornerDegrees = 15f;
         public const float CornerLookBackM = 60f;
+        public const float BendLookM = 20f;
+        public const float BendMinimumM = 0.1f;
 
         /// <summary>The last excursion judged, for the HUD and the logs.</summary>
         public Kind LastKind { get; private set; }
@@ -58,6 +64,8 @@ namespace CarRace.Track
         public float LastLegalM { get; private set; }
         public int LastFromIndex { get; private set; }
         public int LastToIndex { get; private set; }
+        /// <summary>The edge the last excursion went furthest past: +1 right, -1 left.</summary>
+        public int LastSide { get; private set; }
 
         /// <summary>True from the step the car left the track until the excursion is judged.</summary>
         public bool Off => _off;
@@ -67,6 +75,8 @@ namespace CarRace.Track
         Vector3 _from, _last;
         int _fromIndex;
         float _driven, _slowest, _worstSlip;
+        float _deepest;          // furthest any wheel went past the edge on this excursion, metres
+        int _deepIndex, _deepSide;   // the sample there, and the edge: +1 right, -1 left
 
         public void Cancel()
         {
@@ -99,12 +109,15 @@ namespace CarRace.Track
         public Kind Step(TrackData track, int index, Vector3 position, Vector3 forward, Vector3 velocity,
                          Wheel[] wheels, float dt)
         {
-            int grounded = 0, onTrack = 0;
+            int grounded = 0, onTrack = 0, side = 0;
+            float deepest = 0f;
             foreach (Wheel w in wheels)
             {
                 if (!w.Grounded) continue;
                 grounded++;
-                if (!Beyond(track, index, w.ContactPoint)) onTrack++;
+                float past = PastEdge(track, index, w.ContactPoint, out int wheelSide);
+                if (past <= WheelMarginM) onTrack++;
+                if (past > deepest) { deepest = past; side = wheelSide; }
             }
             if (grounded == 0) return Kind.None;   // in the air: nothing has changed
             float speedMs = new Vector3(velocity.X, 0f, velocity.Z).Length();
@@ -120,7 +133,16 @@ namespace CarRace.Track
                 _driven = 0f;
                 _slowest = speedMs;
                 _worstSlip = 0f;
+                _deepest = deepest;
+                _deepIndex = index;
+                _deepSide = side;
                 return Kind.None;
+            }
+            if (deepest > _deepest)
+            {
+                _deepest = deepest;
+                _deepIndex = index;
+                _deepSide = side;
             }
 
             _driven += (flat - _last).Length();
@@ -139,8 +161,9 @@ namespace CarRace.Track
 
             if (_worstSlip > SpinDegrees || _slowest < CrawlMs) LastKind = Kind.Incident;
             else if (_driven < CutShare * LastLegalM && LastLegalM - _driven >= CutMinimumM) LastKind = Kind.Cut;
-            else if (AtCorner(track, _fromIndex, index)) LastKind = Kind.TrackLimits;
-            else LastKind = Kind.Straight;
+            else if (!AtCorner(track, _fromIndex, index)) LastKind = Kind.Straight;
+            else LastKind = InsideSide(track, _deepIndex) == _deepSide ? Kind.TrackLimits : Kind.Wide;
+            LastSide = _deepSide;
             return LastKind;
         }
 
@@ -169,8 +192,26 @@ namespace CarRace.Track
             return turned >= CornerDegrees;
         }
 
+        /// <summary>
+        /// The inside of the road's bend at a sample: +1 right, -1 left, 0 where it barely bends.
+        /// The centreline BendLookM before and after the sample both lie towards the inside of a
+        /// bend, so the sum of their offsets from it says which way it turns, without depending
+        /// on which way round the circuit runs.
+        /// </summary>
+        public static int InsideSide(TrackData track, int index)
+        {
+            int look = Math.Max(1, (int)MathF.Round(BendLookM / track.SampleSpacingM));
+            float sum = track.LateralOffset(track.Centre, index, track.Centre[track.Wrap(index - look)])
+                      + track.LateralOffset(track.Centre, index, track.Centre[track.Wrap(index + look)]);
+            return MathF.Abs(sum) < BendMinimumM ? 0 : Math.Sign(sum);
+        }
+
         /// <summary>Whether a point is more than WheelMarginM past either road edge at a sample.</summary>
-        public static bool Beyond(TrackData track, int index, Vector3 point)
+        public static bool Beyond(TrackData track, int index, Vector3 point) => PastEdge(track, index, point, out _) > WheelMarginM;
+
+        /// <summary>How far a point is past the nearer road edge at a sample, negative while on the
+        /// road, and which edge: +1 right, -1 left.</summary>
+        static float PastEdge(TrackData track, int index, Vector3 point, out int side)
         {
             float lateral = track.LateralOffset(track.Centre, index, point);
             float right = track.WidthRight[index];
@@ -178,8 +219,9 @@ namespace CarRace.Track
             // stop would otherwise be four wheels off, and void the lap it was made on.
             if (track.InPitStretch(index))
                 right = MathF.Max(right, track.PitOffsetM[index] + TrackData.PitFastLaneM * 0.5f + TrackData.PitWorkingLaneM);
-            return lateral > right + WheelMarginM
-                || -lateral > track.WidthLeft[index] + WheelMarginM;
+            float pastRight = lateral - right, pastLeft = -lateral - track.WidthLeft[index];
+            side = pastRight >= pastLeft ? 1 : -1;
+            return MathF.Max(pastRight, pastLeft);
         }
 
         /// <summary>Angle between where the car points and where it is going, degrees, flat.</summary>

@@ -127,7 +127,7 @@ namespace CarRace.Net
     public static class Control
     {
         /// <summary>Bumped whenever any message here or a datagram changes meaning.</summary>
-        public const byte Version = 3;
+        public const byte Version = 4;
 
         public enum Type : byte { Hello = 1, Welcome, Reject, Lobby, Setup, Start, Ready, Go, Standings, Return, Report, Flags, Rulings }
 
