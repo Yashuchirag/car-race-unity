@@ -98,6 +98,10 @@ namespace CarRace.UnityGame
         /// <summary>The race's bookkeeping. On a LAN client its numbers are the host's.</summary>
         public RaceControl Control => _control;
 
+        /// <summary>Your car's place in Control.Entries, and the length of a lap.</summary>
+        public int PlayerEntryIndex => _playerEntry;
+        public float LapLengthM => _track != null ? _track.LengthM : 0f;
+
         /// <summary>The flags, kept where the standings are (solo and a LAN host); null on a client.</summary>
         /// <summary>The flags: kept here where the standings are (solo and a LAN host), and on a
         /// LAN client the host's, copied in as they arrive (ApplyFlags).</summary>

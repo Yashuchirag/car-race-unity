@@ -1,3 +1,4 @@
+using CarRace.Track;
 using UnityEngine;
 
 namespace CarRace.UnityGame
@@ -183,7 +184,7 @@ namespace CarRace.UnityGame
         const float PulseSeconds = 0.8f;
 
         GUIStyle _headerStyle, _badgeStyle, _bigStyle, _deltaStyle, _labelStyle, _valueStyle,
-                 _sectorLabel, _sectorTime, _sectorDelta, _bannerStyle;
+                 _sectorLabel, _sectorTime, _sectorDelta, _bannerStyle, _gapHead, _gapPos, _gapName, _gapTime;
 
         void OnGUI()
         {
@@ -196,7 +197,10 @@ namespace CarRace.UnityGame
             float width = Hud.Px(360f), pad = Hud.Px(16f);
             float x = Screen.width - width - Hud.Px(12f), y = Hud.Px(12f);
             bool reference = track.referenceLapSeconds > 0f;
-            float height = Hud.Px(reference ? 318f : 294f);
+            if (_director == null) _director = FindAnyObjectByType<RaceDirector>();
+            RaceControl control = _director != null ? _director.Control : null;
+            int field = control != null && control.Entries.Length > 1 ? control.Entries.Length : 0;
+            float height = Hud.Px(reference ? 318f : 294f) + (field > 0 ? Hud.Px(GapsHeadM + 4f) + field * Hud.Px(GapRowM) - Hud.Px(12f) : 0f);
             int n = track.centre.Length;
             float current = _running ? _clock - _lapStart : 0f;
 
@@ -282,6 +286,8 @@ namespace CarRace.UnityGame
                               (_splits[sct] - _bestSectors[sct]).ToString("+0.000;-0.000"), _sectorDelta);
             }
 
+            if (field > 0) Gaps(control, x, pad, width, row + blockHeight + Hud.Px(12f));
+
             // A new best lap: a purple banner under the position box, flashing for a few seconds.
             if (_clock < _bannerUntil)
             {
@@ -303,6 +309,65 @@ namespace CarRace.UnityGame
                 };
                 _warningStyle.fontSize = Hud.Font(56);
                 GUI.Label(new Rect(0f, Screen.height * 0.25f, Screen.width, Hud.Px(80f)), "WRONG WAY", _warningStyle);
+            }
+        }
+
+        // The field in race order with each car's gap to you in seconds: minus for a car ahead,
+        // plus for one behind, in laps for a car a lap or more away.
+        RaceDirector _director;
+        RaceControl.Entry[] _order;
+        const float GapsHeadM = 20f, GapRowM = 20f;
+        static readonly Color YouRow = new Color(0.9f, 0.12f, 0.1f, 0.35f);
+
+        void Gaps(RaceControl control, float x, float pad, float width, float y)
+        {
+            Hud.Fill(new Rect(x + pad, y - Hud.Px(4f), width - 2f * pad, Hud.Px(1f)), Pending);
+            _gapHead.normal.textColor = Muted;
+            _gapHead.alignment = TextAnchor.MiddleLeft;
+            GUI.Label(new Rect(x + pad, y, width - 2f * pad, Hud.Px(GapsHeadM)), "RUNNING ORDER", _gapHead);
+            _gapHead.alignment = TextAnchor.MiddleRight;
+            GUI.Label(new Rect(x + pad, y, width - 2f * pad, Hud.Px(GapsHeadM)), "GAP TO YOU", _gapHead);
+            y += Hud.Px(GapsHeadM + 4f);
+
+            if (_order == null || _order.Length != control.Entries.Length) _order = new RaceControl.Entry[control.Entries.Length];
+            System.Array.Copy(control.Entries, _order, _order.Length);
+            System.Array.Sort(_order, (a, b) => a.Position.CompareTo(b.Position));
+            int me = _director.PlayerEntryIndex;
+            RaceControl.Entry mine = control.Entries[me];
+            float lap = _director.LapLengthM;
+            float rowHeight = Hud.Px(GapRowM);
+
+            foreach (RaceControl.Entry e in _order)
+            {
+                int index = System.Array.IndexOf(control.Entries, e);
+                bool you = index == me;
+                if (you) Hud.Rounded(new Rect(x + pad - Hud.Px(4f), y, width - 2f * pad + Hud.Px(8f), rowHeight), YouRow);
+
+                string gap;
+                Color colour = Color.white;
+                if (e.Disqualified) { gap = "DSQ"; colour = Behind; }
+                else if (_director.HasLeft(index)) { gap = "OUT"; colour = Muted; }
+                else if (you) gap = mine.Finished ? "FINISHED" : "";
+                else
+                {
+                    float apart = e.ProgressM - mine.ProgressM;
+                    int laps = lap > 0f ? (int)(Mathf.Abs(apart) / lap) : 0;
+                    float seconds = control.Gaps.GapS(index, me);
+                    if (laps > 0 && !(e.Finished && mine.Finished)) gap = (apart > 0f ? "-" : "+") + (laps == 1 ? "1 LAP" : $"{laps} LAPS");
+                    else if (e.Finished && mine.Finished) gap = (e.ResultS - mine.ResultS).ToString("+0.000;-0.000");
+                    else if (float.IsNaN(seconds)) gap = "-";
+                    else gap = seconds.ToString("+0.000;-0.000");
+                    colour = apart > 0f ? Color.white : Muted;   // ahead of you bright, behind dimmed
+                }
+
+                _gapPos.normal.textColor = you ? Color.white : Muted;
+                GUI.Label(new Rect(x + pad, y, Hud.Px(22f), rowHeight), e.Position.ToString(), _gapPos);
+                string name = e.Name.Length > 14 ? e.Name.Substring(0, 14) : e.Name;
+                _gapName.normal.textColor = Color.white;
+                GUI.Label(new Rect(x + pad + Hud.Px(34f), y, width * 0.55f, rowHeight), name + (e.PitStops > 0 ? $"  <color=#9aa0b4>{e.PitStops}P</color>" : ""), _gapName);
+                _gapTime.normal.textColor = colour;
+                GUI.Label(new Rect(x + pad, y, width - 2f * pad, rowHeight), gap, _gapTime);
+                y += rowHeight;
             }
         }
 
@@ -333,6 +398,14 @@ namespace CarRace.UnityGame
             _sectorTime ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
             _sectorDelta ??= new GUIStyle(GUI.skin.label) { alignment = TextAnchor.MiddleCenter };
             _bannerStyle ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.BoldAndItalic, alignment = TextAnchor.MiddleCenter };
+            _gapHead ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold };
+            _gapPos ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleRight };
+            _gapName ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, richText = true };
+            _gapTime ??= new GUIStyle(GUI.skin.label) { fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleRight };
+            _gapHead.fontSize = Hud.Font(11);
+            _gapPos.fontSize = Hud.Font(13);
+            _gapName.fontSize = Hud.Font(13);
+            _gapTime.fontSize = Hud.Font(14);
             _headerStyle.fontSize = Hud.Font(15);
             _badgeStyle.fontSize = Hud.Font(13);
             _bigStyle.fontSize = Hud.Font(44);

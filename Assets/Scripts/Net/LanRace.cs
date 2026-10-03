@@ -275,6 +275,9 @@ namespace CarRace.UnityGame
             {
                 Standing s = latest.Cars[i];
                 RaceControl.Entry e = control.Entries[i];
+                // Gaps from the host's distances, timed on this machine's clock as they arrive;
+                // a finished car's stay as at the line, as on the host.
+                if (!e.Finished) control.Gaps.Record(i, LanSession.Now, s.ProgressM);
                 e.LapsComplete = s.LapsComplete;
                 e.ProgressM = s.ProgressM;
                 e.FinishedAtS = s.FinishedAtS;

@@ -51,10 +51,14 @@ namespace CarRace.Track
         public readonly Entry[] Entries;
         public readonly int RaceLaps;
 
+        /// <summary>The gaps in seconds between cars, recorded by Update.</summary>
+        public readonly GapTimer Gaps;
+
         public RaceControl(string[] names, int raceLaps)
         {
             RaceLaps = raceLaps;
             Entries = new Entry[names.Length];
+            Gaps = new GapTimer(names.Length);
             for (int i = 0; i < names.Length; i++)
                 Entries[i] = new Entry { Name = names[i], Grid = i + 1, Position = i + 1 };
         }
@@ -68,6 +72,7 @@ namespace CarRace.Track
         {
             Entry entry = Entries[car];
             entry.ProgressM = progressM;
+            if (!entry.Finished) Gaps.Record(car, time, progressM);   // a finished car's gaps stay as at the line
 
             if (entry.LastSeenLaps == int.MinValue) entry.LastSeenLaps = laps;
             if (laps <= entry.LastSeenLaps) return;
