@@ -9,7 +9,9 @@ namespace CarRace.UnityGame.EditorTools
     /// The pit lane's furniture, from the same TrackData.EnsurePitLane the AI drive, so the paint
     /// is where the cars go: the pit wall between the entry and exit lines, a catch fence on it,
     /// the line between the fast and working lanes, the lane's outer line, the entry and exit
-    /// lines across it, a yellow box for each car, and 60 boards at the entry line. Called from
+    /// lines across it, a yellow box for each car, and 60 boards at the entry line; and on the way
+    /// in, a solid line along the ramp's inner side and yellow arrows up the ramp from where it
+    /// leaves the right lane, so a driver can see where to turn off. Called from
     /// TrackSceneBuilder.Build, as StartFinishBuilder is; the asphalt itself is TrackSceneBuilder's,
     /// laid where the right verge was.
     /// </summary>
@@ -20,6 +22,7 @@ namespace CarRace.UnityGame.EditorTools
         const float LineM = 0.15f, CrossLineM = 0.4f, LiftM = 0.02f;
         const float BoxLengthM = 5f, BoxWidthM = 3.2f;
         const float BoardHeightM = 2.6f;
+        const float ArrowEveryM = 10f, ArrowArmM = 3.5f, ArrowLineM = 0.45f, GuideLineM = 0.3f;   // big: paint on a flat road is foreshortened
 
         /// <summary>How far past the road's edge the pit lane's far side is, for whatever has to
         /// stand clear of it (the gantry's leg).</summary>
@@ -92,6 +95,39 @@ namespace CarRace.UnityGame.EditorTools
                 boxes.Add(StartFinishBuilder.Quad(corner + f * (BoxLengthM - LineM), f * LineM, r * BoxWidthM));
             }
             StartFinishBuilder.Paint("Pit Boxes", parent, yellow, Lifted(boxes));
+
+            // The way in, from where the pit lane leaves the right lane to the entry line: a solid
+            // line along its inner side once that is off the road, and an arrow up its middle every
+            // ArrowEveryM, pointing the way it runs. Before this the ramp was bare asphalt widening
+            // off the road, and nothing said where it began.
+            var ramp = new List<int>();
+            for (int i = pit.PitFrom; ; i = (i + 1) % n)
+            {
+                ramp.Add(i);
+                if (i == pit.PitEntryLine) break;
+            }
+            var guide = new List<Vector3[]>();
+            var arrows = new List<Vector3[]>();
+            float spacing = pit.SampleSpacingM, sinceArrow = ArrowEveryM;
+            for (int k = 0; k + 1 < ramp.Count; k++)
+            {
+                int i = ramp[k], j = ramp[k + 1];
+                float inner = pit.PitOffsetM[i] - TrackData.PitFastLaneM * 0.5f, innerNext = pit.PitOffsetM[j] - TrackData.PitFastLaneM * 0.5f;
+                if (inner > widthRight[i] + GuideLineM) guide.Add(Band(At(i, inner), At(j, innerNext), right[i], GuideLineM));
+                sinceArrow += spacing;
+                if (sinceArrow < ArrowEveryM || k + 4 >= ramp.Count) continue;
+                sinceArrow = 0f;
+                Vector3 tip = At(j, pit.PitOffsetM[j]);
+                Vector3 along = Flat(At(j, pit.PitOffsetM[j]) - At(i, pit.PitOffsetM[i])).normalized;
+                Vector3 side = Vector3.Cross(Vector3.up, along).normalized;
+                foreach (float hand in new[] { -1f, 1f })
+                {
+                    Vector3 arm = (-along + side * hand).normalized * ArrowArmM;
+                    arrows.Add(Band(tip, tip + arm, Vector3.Cross(Vector3.up, arm), ArrowLineM));
+                }
+            }
+            StartFinishBuilder.Paint("Pit Entry Line", parent, white, Lifted(guide));
+            StartFinishBuilder.Paint("Pit Entry Arrows", parent, yellow, Lifted(arrows));
 
             // 60 boards at the entry line, beyond the lane's far side, facing the cars coming in.
             {

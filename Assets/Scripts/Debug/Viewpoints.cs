@@ -86,6 +86,9 @@ namespace CarRace.UnityGame
                 Vector3 Lane(int i, float extra = 0f) => At(i) + Right(i) * (pit.PitOffsetM[((i % n) + n) % n] + extra);
                 int entry = pit.PitEntryLine;
                 views.Add(("pitlane", Lane(entry - Ahead(15)) + Vector3.up * 1.3f, Lane(entry + Ahead(80)) + Vector3.up * 1f));
+                // The way in as a driver sees it, from the right lane 80 m before it leaves the track.
+                int from = pit.PitFrom;
+                views.Add(("pitentry", Lane(from - Ahead(80)) + Vector3.up * 1.3f, Lane(entry) + Vector3.up * 0.8f));
                 views.Add(("pitboxes", At(-Ahead(30)) - Right(0) * 4f + Vector3.up * 9f, Lane(0, pit.PitBoxShiftM)));
                 int sc = pit.SafetyCarBox;
                 views.Add(("safetycar", Lane(sc - Ahead(9), pit.PitBoxShiftM + 3f) + Vector3.up * 2.4f, Lane(sc, pit.PitBoxShiftM) + Vector3.up * 0.8f));

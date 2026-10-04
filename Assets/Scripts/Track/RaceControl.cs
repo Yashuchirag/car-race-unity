@@ -105,7 +105,7 @@ namespace CarRace.Track
         public enum Ruling { None, Warning, Penalty, Disqualified, GiveBack }
 
         /// <summary>What a ruling is for.</summary>
-        public enum Cause { TrackLimits, Cut, PlaceKept, YellowFlag, SafetyCar, Recovery }
+        public enum Cause { TrackLimits, Cut, PlaceKept, YellowFlag, SafetyCar, Recovery, PitSpeeding }
 
         public sealed class Event
         {
@@ -269,6 +269,19 @@ namespace CarRace.Track
             Entry entry = Entries[car];
             if (entry.Finished || entry.Disqualified) return null;
             return Penalise(car, Cause.YellowFlag, PenaltySeconds, passed, time);
+        }
+
+        /// <summary>Over the pit lane limit, by more than a margin for the autopilot's own overshoot:
+        /// PitSpeedingKph against the 60 km/h limit.</summary>
+        public const float PitSpeedingKph = 65f;
+
+        /// <summary>Over PitSpeedingKph between the pit entry and exit lines: PenaltySeconds, once a stop
+        /// (the caller sees to that).</summary>
+        public Event PitSpeeding(int car, float time)
+        {
+            Entry entry = Entries[car];
+            if (entry.Finished || entry.Disqualified) return null;
+            return Penalise(car, Cause.PitSpeeding, PenaltySeconds, -1, time);
         }
 
         /// <summary>A pass under the safety car, judged at the green: PenaltySeconds.</summary>

@@ -113,6 +113,32 @@ namespace CarRace.UnityGame
 
         /// <summary>Your car is in the pit lane on the autopilot, and the driver doing it.</summary>
         public bool PlayerPitting => _pitting;
+
+        /// <summary>You asked to stop this lap (P), until the car takes the pit lane or you ask again.</summary>
+        public bool PitRequested { get; private set; }
+
+        public enum PitWay { None, Approach, Ramp }
+
+        /// <summary>
+        /// Where your car is against the way in, for the HUD to guide you: Approach within
+        /// PitApproachM of where the pit lane leaves the track, with the metres to it; Ramp from
+        /// there to the entry line, with the metres to the line; None elsewhere or once in.
+        /// </summary>
+        public PitWay PitGuide(out float metres)
+        {
+            metres = 0f;
+            if (_track == null || !_track.HasPitLane || _pitting || _player == null || _player.Index < 0) return PitWay.None;
+            int n = _track.Count, i = _player.Index;
+            int into = _track.IntoPit(i), entry = _track.IntoPit(_track.PitEntryLine);
+            if (into <= entry)
+            {
+                metres = (entry - into) * _track.SampleSpacingM;
+                return PitWay.Ramp;
+            }
+            metres = ((_track.PitFrom - i) % n + n) % n * _track.SampleSpacingM;
+            return metres <= PitApproachM ? PitWay.Approach : PitWay.None;
+        }
+        const float PitApproachM = 600f;
         public RaceDriver PitDriver => _pitDriver;
         public float TyreWearRate { get; private set; }
 
@@ -270,7 +296,16 @@ namespace CarRace.UnityGame
                 int index = NearestOnLine(at);
                 _playerDriver.Path.StartAt(index, index > n / 2 ? -1 : 0);
                 _playerDriver.Path.LineOffsetM = _track.LateralOffset(_track.Line, index, at);
+                // -pitNow: the AI driving your car boxes on its first lap, to test your stop
+                // without a person at the keys; with -recoverAt T, R is pressed at race time T.
+                if (System.Array.IndexOf(System.Environment.GetCommandLineArgs(), "-pitNow") >= 0 && _track.HasPitLane)
+                {
+                    _playerDriver.Box = _track.PitBoxIndex[_playerEntry % TrackData.PitBoxes];
+                    _playerDriver.PitRequested = true;
+                }
             }
+            _recoverAt = float.TryParse(LanSession.Flag("-recoverAt"), System.Globalization.NumberStyles.Float,
+                                        System.Globalization.CultureInfo.InvariantCulture, out float recoverAt) ? recoverAt : -1f;
 
             _cars = new CarController[aiCars.Length + 1];
             _aiEntry = new int[aiCars.Length];
@@ -345,6 +380,11 @@ namespace CarRace.UnityGame
                     if (_keepsStandings) _control.Entries[_playerEntry].PitStops++;
                     else ReportToHost?.Invoke(5, 0);   // ReportKind.TyresFitted
                 };
+                // R in the pit lane puts the car back in the pit lane, still on the autopilot; on
+                // the track, as before. Put on the track, the autopilot still thought it was in the
+                // pit lane, and the car stood there.
+                var onTrack = player.RecoveryPose;
+                player.RecoveryPose = () => _pitting || onTrack == null ? InPitLane() : onTrack();
                 MiniMap pitMap = FindAnyObjectByType<MiniMap>();
                 if (pitMap != null)
                     pitMap.SetPitLane(System.Array.ConvertAll(_track.LanePoints[TrackData.PitLaneIndex], p => new Vector3(p.X, p.Y, p.Z)),
@@ -477,6 +517,13 @@ namespace CarRace.UnityGame
             Pits();
 
             // Every step rather than every reaction interval, so lap times are to 5 ms.
+            if (_recoverAt >= 0f && _raceTime < _recoverAt && _raceTime + dt >= _recoverAt)
+            {
+                if (AiLogAsked) Debug.Log($"PIT t {_raceTime:0.00} R pressed, {(_pitting ? $"in the pit lane ({_pitDriver.Pit})" : "on the track")}");
+                player.Recover();
+            }
+            if (AiLogAsked && _pitting && Mathf.FloorToInt(_raceTime) != Mathf.FloorToInt(_raceTime + dt))
+                Debug.Log($"PIT t {_raceTime:0.00} you {_pitDriver.Pit} at {player.GetComponent<Rigidbody>().linearVelocity.magnitude * 3.6f:0} km/h");
             _raceTime += dt;
             if (_keepsStandings)
             {
@@ -824,6 +871,7 @@ namespace CarRace.UnityGame
                 case 3: _remotePits[entry] = true; break;
                 case 4: _remotePits[entry] = false; break;
                 case 5: _control.Entries[entry].PitStops++; break;
+                case 6: if (_started) _control.PitSpeeding(entry, _raceTime); break;
             }
             Debug.Log($"LAN: report from slot {entry}: kind {kind} value {value}"
                       + (_control.Events.Count > before ? $", ruled {_control.Events[before].Ruling} for {_control.Events[before].Cause}" : ""));
@@ -886,9 +934,17 @@ namespace CarRace.UnityGame
             int into = _track.IntoPit(i), entry = _track.IntoPit(_track.PitEntryLine);
             if (!_pitting)
             {
-                if (into < entry || into > entry + 3) return;
+                // Taken over anywhere on the second half of the ramp once clearly on it, past the
+                // road's edge by RampTakeOverM (less when you asked to stop), and at the entry line
+                // as before. Only at the line, a car a little short of the lane there missed it and
+                // met the pit wall.
+                if (into < entry / 2 || into > entry + 3) return;
                 float fromCentre = _track.LateralOffset(_track.Centre, i, ToNumerics(player.transform.position));
-                if (fromCentre < _track.WidthRight[i] + TrackData.PitWallGapM) return;
+                float beyond = into >= entry ? TrackData.PitWallGapM : PitRequested ? RampRequestedM : RampTakeOverM;
+                if (fromCentre < _track.WidthRight[i] + beyond) return;
+                PitRequested = false;
+                _speedingRuled = false;
+                if (AiLogAsked) Debug.Log($"PIT t {_raceTime:0.00} you take the pit lane at {player.GetComponent<Rigidbody>().linearVelocity.magnitude * 3.6f:0} km/h, {fromCentre - _track.WidthRight[i]:0.0} m past the edge");
                 _pitDriver.EnterPitLane(i, _player.Laps);
                 if (!_keepsStandings) ReportToHost?.Invoke(3, 0);   // ReportKind.PitIn
                 _pitting = true;
@@ -899,13 +955,40 @@ namespace CarRace.UnityGame
                 };
                 return;
             }
+            // Over the limit between the lines, past the autopilot's own margin: once a stop.
+            if (!_speedingRuled && _track.InPitLimit(i)
+                && player.GetComponent<Rigidbody>().linearVelocity.magnitude * 3.6f > RaceControl.PitSpeedingKph)
+            {
+                _speedingRuled = true;
+                if (AiLogAsked) Debug.Log($"PIT t {_raceTime:0.00} you speeding in the pit lane, {player.GetComponent<Rigidbody>().linearVelocity.magnitude * 3.6f:0} km/h");
+                if (_keepsStandings) _control.PitSpeeding(_playerEntry, _raceTime);
+                else ReportToHost?.Invoke(6, 0);   // ReportKind.PitSpeeding
+            }
             bool out_ = _pitDriver.Pit == RaceDriver.PitState.Racing
                      || _pitDriver.Pit == RaceDriver.PitState.Leaving && into >= _track.IntoPit(_track.PitExitLine);
             if (!out_) return;
             _pitDriver.EndPit();
             if (!_keepsStandings) ReportToHost?.Invoke(4, 0);       // ReportKind.PitOut
             _pitting = false;
+            if (AiLogAsked) Debug.Log($"PIT t {_raceTime:0.00} you are back on the track");
+            _playerDriver?.EndPit();
             HandBack();
+        }
+
+        const float RampTakeOverM = 1f, RampRequestedM = 0.3f;
+        float _recoverAt;      // -recoverAt T: R pressed at race time T, for testing
+        bool _speedingRuled;   // this stop's speeding penalty given
+
+        /// <summary>Where R puts your car in the pit lane: on it where the car is, pointing along it,
+        /// shifted towards the box as the autopilot is, a little above so it settles.</summary>
+        (Vector3 position, Quaternion rotation) InPitLane()
+        {
+            int i = Mathf.Max(_player.Index, 0);
+            Vec3 at = _track.LanePoints[TrackData.PitLaneIndex][i]
+                    + TrackData.Right(_track.Tangent(_track.Centre, i)) * _pitDriver.Path.PitShiftM;
+            Vec3 along = _track.Tangent(_track.LanePoints[TrackData.PitLaneIndex], i);
+            float lift = player.Sim.Config.CgHeight + 0.3f;
+            return (new Vector3(at.X, at.Y + lift, at.Z), Quaternion.LookRotation(new Vector3(along.X, 0f, along.Z), Vector3.up));
         }
 
         /// <summary>The car back to its driver: you, or under -benchmark the AI that drives it.</summary>
@@ -997,6 +1080,14 @@ namespace CarRace.UnityGame
 
         void Update()
         {
+            // P: stop this lap, or not after all.
+            if (Input.GetKeyDown(KeyCode.P) && _started && _control != null && !RaceOver && Time.timeScale > 0f
+                && _track != null && _track.HasPitLane && !_pitting && !AiDrivesPlayer)
+            {
+                PitRequested = !PitRequested;
+                GameAudio.Confirm();
+            }
+
             // Not while paused: the settings menu outlives the scene, and so would its pause.
             if (_control != null && RaceOver && Time.timeScale > 0f && Input.GetKeyDown(KeyCode.Return))
             {

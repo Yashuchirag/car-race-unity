@@ -70,7 +70,7 @@ namespace CarRace.Net
 
     /// <summary>What a player's machine tells the host about its own car, which only it can
     /// judge: it has the wheels. The host keeps the rulings.</summary>
-    public enum ReportKind : byte { LeftTrack = 1, Judged = 2, PitIn = 3, PitOut = 4, TyresFitted = 5 }
+    public enum ReportKind : byte { LeftTrack = 1, Judged = 2, PitIn = 3, PitOut = 4, TyresFitted = 5, PitSpeeding = 6 }
 
     /// <summary>One report from a player: what, and for Judged the judge's verdict (the game's
     /// TrackLimits.Kind, as a byte).</summary>
@@ -127,7 +127,7 @@ namespace CarRace.Net
     public static class Control
     {
         /// <summary>Bumped whenever any message here or a datagram changes meaning.</summary>
-        public const byte Version = 4;
+        public const byte Version = 5;
 
         public enum Type : byte { Hello = 1, Welcome, Reject, Lobby, Setup, Start, Ready, Go, Standings, Return, Report, Flags, Rulings }
 

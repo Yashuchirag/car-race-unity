@@ -98,14 +98,26 @@ namespace CarRace.UnityGame
                 return;
             }
 
-            // Worn tyres, with wear on: where the stop is.
-            if (_director.TyreWearRate > 0f && !me.Finished)
+            // The way in: when you have asked to stop (P) or your tyres are worn, a countdown to
+            // where the pit lane leaves the track, then on the ramp what to do; elsewhere a line
+            // saying a stop is asked for, or that it is time for one.
+            if (!me.Finished)
             {
                 float worst = 0f;
-                foreach (Wheel w in _director.Player.Sim.Wheels) worst = Mathf.Max(worst, w.Wear);
-                if (worst >= 0.7f)
-                    GUI.Label(new Rect(0f, Hud.Px(116f), Screen.width, Hud.Px(24f)),
-                              "TYRES WORN  ·  PIT ENTRY ON THE RIGHT BEFORE THE START LINE", _status);
+                if (_director.TyreWearRate > 0f)
+                    foreach (Wheel w in _director.Player.Sim.Wheels) worst = Mathf.Max(worst, w.Wear);
+                bool worn = worst >= 0.7f;
+                bool wanted = _director.PitRequested || worn;
+                RaceDirector.PitWay way = _director.PitGuide(out float metres);
+                if (wanted && way == RaceDirector.PitWay.Approach)
+                    DrawBanner(false, true, $"PIT ENTRY IN {metres:0} m", "Move right; the way in starts at the yellow arrows. Brake to 60 km/h by the entry line.");
+                else if (wanted && way == RaceDirector.PitWay.Ramp)
+                    DrawBanner(false, true, $"PIT ENTRY  ·  STEER RIGHT  ·  60 km/h IN {metres:0} m",
+                               $"Keep right of the white line and brake: over {RaceControl.PitSpeedingKph:0} km/h past the entry line costs {RaceControl.PenaltySeconds:0} s.");
+                else if (_director.PitRequested)
+                    GUI.Label(new Rect(0f, Hud.Px(116f), Screen.width, Hud.Px(24f)), "BOX THIS LAP  ·  P TO CANCEL", _status);
+                else if (worn)
+                    GUI.Label(new Rect(0f, Hud.Px(116f), Screen.width, Hud.Px(24f)), "TYRES WORN  ·  P TO BOX THIS LAP", _status);
             }
 
             // Places gained off the track: who to let by, and how long is left. Shown as long as
@@ -144,6 +156,7 @@ namespace CarRace.UnityGame
                            : _banner.Cause == RaceControl.Cause.SafetyCar ? $"Passed {other} under the safety car"
                            : _banner.Cause == RaceControl.Cause.Recovery ? "Recovered with R from off the track"
                            : _banner.Cause == RaceControl.Cause.Cut ? "Corner cut: you gained by leaving the track"
+                           : _banner.Cause == RaceControl.Cause.PitSpeeding ? $"Pit lane speeding: over {RaceControl.PitSpeedingKph:0} km/h past the entry line"
                            : "Track limits: four wheels off at a corner";
             switch (_banner.Ruling)
             {
