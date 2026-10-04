@@ -56,8 +56,12 @@ namespace CarRace.UnityGame
             };
         }
 
+        // Profiler marker, for the development build's benchmark.
+        static readonly Unity.Profiling.ProfilerMarker StepMarker = new Unity.Profiling.ProfilerMarker("CR.Limits");
+
         void FixedUpdate()
         {
+            using var marker = StepMarker.Auto();
             if (_track == null || _car.Sim == null) return;
             Vector3 position = _body.position;
             if ((position - _last).sqrMagnitude > 25f * 25f)

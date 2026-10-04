@@ -156,8 +156,12 @@ namespace CarRace.UnityGame
             _body.maxAngularVelocity = 20f;
         }
 
+        // Profiler markers, for the development build's benchmark: what each physics step costs.
+        static readonly Unity.Profiling.ProfilerMarker StepMarker = new Unity.Profiling.ProfilerMarker("CR.Car");
+
         void FixedUpdate()
         {
+            using var marker = StepMarker.Auto();
             Sim.AutomaticGearbox = automaticGearbox;
             Sim.AntiLockBrakes = antiLockBrakes;
             Sim.TractionControl = tractionControl;

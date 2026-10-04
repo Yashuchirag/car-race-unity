@@ -212,6 +212,36 @@ namespace CarRace.Track
         public float PassRetrySeconds = 5f;
         public float PassedM = 10f;
 
+        /// <summary>How long stopped behind a stopped car before passing it anyway.</summary>
+        public float StrandedSeconds = 3f;
+
+        /// <summary>Sideways room, centre to centre, to pass a car standing on the road with:
+        /// a little over SecureSideM, so the pass counts as secure and may close on it.</summary>
+        public float StandingClearM = 3f;
+
+        /// <summary>How near the road's edge that may take the car's centre.</summary>
+        public float EdgeKeepM = 0.3f;
+
+        /// <summary>
+        /// A car standing on the road is followed from StandingGapM, centre to centre, not
+        /// MinimumGapM: from 6.5 m a car has 2 m of road in front of it, and a car cannot move
+        /// sideways without moving forward, so it stood behind for good. Passing one, once
+        /// where it is aiming clears it by SecureSideM, it may creep on at CreepMs while the two
+        /// are clear side by side (BodyWidthM apart) or it still has a car's length of road.
+        /// </summary>
+        public float StandingGapM = 12f;
+        public float StandingSeconds = 2f;
+
+        /// <summary>Standing means under this either way: parked. A car sliding backwards after
+        /// a spin is not standing, nor is one setting off again, which crosses the road to
+        /// rejoin and was hit by cars going by it as if it were parked.</summary>
+        public float StandingMs = 1f;
+        public float CreepMs = 3f;
+        public float StandingPassMs = 10f;
+        public float CreepSideM = 2.5f;   // centre to centre: from 2.2 m a creeping car's drift touched
+        public const float BodyWidthM = 2f;
+        public const float CreepRoomM = 5.5f;
+
         /// <summary>
         /// How much faster than the car it is passing it may close on that car in the next
         /// lane, and how much sideways room that needs: this much now, and still this much
@@ -256,6 +286,11 @@ namespace CarRace.Track
         public int BlockedBy { get; private set; } = -1;
         public float BlockedGapM { get; private set; }
 
+        /// <summary>Stopped close behind another car: waiting its turn, not stuck, so no stuck
+        /// rule should put it back on its line.</summary>
+        public bool Queued => BlockedBy >= 0 && BlockedGapM < QueuedGapM;
+        public const float QueuedGapM = 30f;
+
         /// <summary>Where across the road it has decided to be, for diagnostics: the passing
         /// lane it wants, -1 left, +1 right, 0 the racing line.</summary>
         public float WantedOffsetM => Path.Lane;
@@ -283,6 +318,9 @@ namespace CarRace.Track
         int _gaveUpOn = -1;
         int _passingCandidate = -1;
         float _retryIn;
+        float _strandedFor;     // stopped behind a stopped car, seconds
+        bool _gotGoing;         // has been above TroubleMinSpeedMs since the start: off the grid
+        float[] _standingFor;   // per car in the field, seconds stood on the road (Standing)
         readonly Dictionary<IReadOnlyList<float>, float> _lapSeconds =
             new Dictionary<IReadOnlyList<float>, float>();
 
@@ -522,6 +560,13 @@ namespace CarRace.Track
         /// </summary>
         public void Observe(TrackData track, Seen[] field, int me, float dt)
         {
+            // How long each car has stood on the road, counted once this one has got going, so
+            // the grid, where every car stands until the start, never counts.
+            if (field[me].SpeedMs > TroubleMinSpeedMs) _gotGoing = true;
+            if (_standingFor == null || _standingFor.Length != field.Length) _standingFor = new float[field.Length];
+            for (int i = 0; i < field.Length; i++)
+                _standingFor[i] = _gotGoing && !field[i].Gone && MathF.Abs(field[i].SpeedMs) < StandingMs ? _standingFor[i] + dt : 0f;
+
             Seen self = field[me];
             float pitCap = Pitstop(track, field, me, self, dt);
             float ahead = float.MaxValue;
@@ -573,7 +618,7 @@ namespace CarRace.Track
                 bool attacking = front.Yielding && front.YieldingTo == me
                     || front.Plan != null
                        && 1f - LapSeconds(Path.Plan, track) / LapSeconds(front.Plan, track) >= AttackAdvantage;
-                float wanted = MathF.Max(MinimumGapM,
+                float wanted = MathF.Max(KeepFrom(blocker),
                                          (attacking ? AttackSeconds : FollowSeconds) * self.SpeedMs);
 
                 // Hold a distance, do not match a speed. Matching the speed of the car ahead
@@ -592,8 +637,9 @@ namespace CarRace.Track
                 // so that it lifts early rather than standing on the brakes at the last
                 // possible metre.
                 float stoppable = Stoppable(front.SpeedMs, ahead,
-                                            _brakingMs2 * BrakingMargin, MinimumGapM);
+                                            _brakingMs2 * BrakingMargin, KeepFrom(blocker));
                 if (stoppable < cap) cap = stoppable;
+                if (MayCreepPast(field, me, blocker, ahead)) cap = MathF.Max(cap, CreepMs);
 
                 // Applied even while it is above the car's speed. Applying it only once it was
                 // below made following a switch: the moment the cap rose past the car's speed
@@ -617,10 +663,24 @@ namespace CarRace.Track
                 // Under a yellow only the car in trouble may be passed. A car giving way under a
                 // blue flag is worth passing whatever the plans say: it is waiting to be passed.
                 bool retrying = blocker == _gaveUpOn && _retryIn > 0f;
-                bool allowed = (!UnderYellow || blocker == YellowFor)
+                // Stopped behind a car that is stopped too: worth passing once it has lasted
+                // StrandedSeconds. WorthPassing alone never says so, since a car is in trouble only
+                // to one still moving, so a follower that had braked to a halt behind a car
+                // standing on the road waited there for good, and the field queued behind it.
+                // Only once off the grid, where every car stands until the start, and the wait
+                // keeps a car's own launch out of it.
+                _strandedFor = self.SpeedMs < TroubleMinSpeedMs && Standing(blocker) ? _strandedFor + dt : 0f;
+                // A car standing on the road is in trouble too, however it came to stop, and the
+                // flags do not count passing one: the queue behind a stopped car could otherwise
+                // never move, each car waiting on the one ahead.
+                bool allowed = (!UnderYellow || blocker == YellowFor || Standing(blocker))
                             && (!UnderSafetyCar || front.SpeedMs < TroubleMinSpeedMs || front.Pitting);
+                // Stranded behind another car while still passing one it has drawn level with (a
+                // queue of stopped cars): that pass is as done as it will get, so take on this one.
+                if (_passing >= 0 && blocker != _passing && _strandedFor > StrandedSeconds) _passing = -1;
                 if (_passing < 0 && !retrying && allowed && Pit == PitState.Racing && ahead < wanted + 10f
-                    && (front.Yielding && front.YieldingTo == me || WorthPassing(track, self, front, ahead)))
+                    && (front.Yielding && front.YieldingTo == me || _strandedFor > StrandedSeconds
+                        || WorthPassing(track, self, front, ahead)))
                 {
                     _passingCandidate = blocker;
                     float side = SideToPass(track, field, me);
@@ -640,7 +700,7 @@ namespace CarRace.Track
             // passing no longer counted as in the way, so it steered back in behind, where the
             // car counted again. Held-up cars swapped lanes every second or so, sometimes
             // changing side at 160 km/h, and that is what spun them.
-            if (_passing >= 0 && (UnderYellow && _passing != YellowFor || Pit != PitState.Racing
+            if (_passing >= 0 && (UnderYellow && _passing != YellowFor && !Standing(_passing) || Pit != PitState.Racing
                                   || UnderSafetyCar && field[_passing].SpeedMs >= TroubleMinSpeedMs && !field[_passing].Pitting))
                 _passing = -1;
             if (_passing >= 0) KeepPassing(track, field, me, dt);
@@ -656,6 +716,9 @@ namespace CarRace.Track
             // faster than the other could move away.
             int lane = _passing >= 0 ? (_passSide > 0f ? 1 : -1) : 0;
             int company = CompanyLane(track, field, me, out int alongside);
+            // Passing a parked car, the side it chose stands: switched to the other lane by a
+            // car alongside, it steered across the parked car's nose and stopped there.
+            if (_passing >= 0 && Standing(_passing)) company = 0;
             _giveWayTo = -1;
             if (company != 0 && company != Path.Lane && !LaneReachable(track, self, company))
             {
@@ -680,6 +743,23 @@ namespace CarRace.Track
             // On the way in, in and out: the right lane, which the pit lane is part of.
             if (Pit != PitState.Racing) lane = 1;
             Path.Lane = lane;
+
+            // Passing a car standing on the road: further out than the lane where the lane runs
+            // too close to it, short of the road's edge. The lanes are fixed distances from the
+            // centre, and a car stopped off the racing line can stand 2 m from one, which is not
+            // room to pass, so the car behind stood beside it for good.
+            float shift = 0f;
+            if (_passing >= 0 && lane == (_passSide > 0f ? 1 : -1) && Pit == PitState.Racing && Standing(_passing))
+            {
+                int at = field[_passing].Index;
+                float sign = lane > 0 ? 1f : -1f;
+                float laneFromLine = sign * track.LaneHalfM[at] - track.LineFromCentreM[at];
+                float more = sign * (field[_passing].LateralM + sign * StandingClearM - laneFromLine);
+                float room = (sign > 0f ? track.WidthRight[at] : track.WidthLeft[at]) - track.LaneHalfM[at] - EdgeKeepM;
+                shift = Clamp(more, 0f, MathF.Max(room, 0f));
+            }
+            float shiftStep = OffsetRateMPerS * dt;
+            Path.LaneShiftM += Clamp(shift - Path.LaneShiftM, -shiftStep, shiftStep);
 
             // Whatever offset it started with, from its grid slot or a recovery, eases back
             // to the line, at a rate so the car is steered there rather than teleported; but
@@ -761,6 +841,21 @@ namespace CarRace.Track
         /// of here as a negative cap, which means no cap at all, so the car behind a stopped
         /// car that had rolled back a few centimetres went to full throttle into it.
         /// </summary>
+        /// <summary>A standing car it may creep on past: see StandingGapM.</summary>
+        bool MayCreepPast(Seen[] field, int me, int other, float gap)
+        {
+            if (other != _passing || !Standing(other)) return false;
+            float aim = Path.AimFromLineM(field[other].Index);
+            if (MathF.Abs(aim - field[other].LateralM) < SecureSideM) return false;
+            return MathF.Abs(field[other].LateralM - field[me].LateralM) > BodyWidthM || gap > CreepRoomM;
+        }
+
+        /// <summary>The gap to keep to a car: further from one standing on the road.</summary>
+        float KeepFrom(int other) => Standing(other) ? StandingGapM : MinimumGapM;
+
+        /// <summary>A car that has stood on the road StandingSeconds, since this one got going.</summary>
+        bool Standing(int other) => _standingFor != null && other >= 0 && other < _standingFor.Length && _standingFor[other] >= StandingSeconds;
+
         static float Stoppable(float frontSpeedMs, float gapM, float brakingMs2, float minimumGapM = 6.5f)
         {
             float front = MathF.Max(frontSpeedMs, 0f);
@@ -809,7 +904,8 @@ namespace CarRace.Track
                 // edged ahead, and sixteen deep that stopped the back of the grid dead.
                 if (nextLane) gap = MathF.Max(gap, MinimumGapM);
 
-                float stoppable = Stoppable(field[i].SpeedMs, gap, braking, MinimumGapM);
+                float stoppable = Stoppable(field[i].SpeedMs, gap, braking, nextLane ? MinimumGapM : KeepFrom(i));
+                if (MayCreepPast(field, me, i, gap)) stoppable = MathF.Max(stoppable, CreepMs);
 
                 // Except the car it is passing, while the sideways gap to it is holding: that
                 // one it may close on, by up to PassingClosingMs, or no pass would ever get
@@ -817,6 +913,13 @@ namespace CarRace.Track
                 if (i == _passing && _passSecure && nextLane)
                     stoppable = MathF.Max(stoppable,
                                           MathF.Max(field[i].SpeedMs, 0f) + PassingClosingMs);
+                // A car standing on the road: in the next lane with the sideways gap secure, by at
+                // StandingPassMs, and nearer than that, a crawl. Asking for its speed, nothing,
+                // stopped every car that drew alongside one, and those became the next cars to
+                // queue on until the road was blocked. Not at full speed: a car that spun may set
+                // off again across the road, and one going by at 104 km/h hit it.
+                if (nextLane && Standing(i) && side >= CreepSideM)
+                    stoppable = MathF.Max(stoppable, side >= SecureSideM ? StandingPassMs : CreepMs);
 
                 if (cap < 0f || stoppable < cap) cap = stoppable;
             }
@@ -855,6 +958,18 @@ namespace CarRace.Track
             Seen front = _passingCandidate >= 0 ? field[_passingCandidate] : default;
             bool canRight = roomRight > 1.5f && !rightBlocked && front.Lane <= 0;
             bool canLeft = roomLeft > 1.5f && !leftBlocked && front.Lane >= 0;
+
+            // A car standing on the road: whichever side of it has room to go by, judged where it
+            // stands. Judged where this car is, a car stopped at an apex was passed on the inside,
+            // between it and the edge, where there was not room, and the passer stood behind it.
+            if (_passingCandidate >= 0 && Standing(_passingCandidate))
+            {
+                float rightOfIt = track.RoomRight(front.Index, EdgeKeepM) - front.LateralM;
+                float leftOfIt = track.RoomLeft(front.Index, EdgeKeepM) + front.LateralM;
+                canRight = rightOfIt >= StandingClearM && !rightBlocked;
+                canLeft = leftOfIt >= StandingClearM && !leftBlocked;
+                if (canRight && canLeft) return rightOfIt >= leftOfIt ? 1f : -1f;
+            }
 
             if (canRight && !canLeft) return 1f;
             if (canLeft && !canRight) return -1f;

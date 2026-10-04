@@ -69,6 +69,7 @@ namespace CarRace.UnityGame
             "Gfx.WaitForPresentOnGfxThread", "Gfx.WaitForGfxCommandsFromMainThread", "Camera.Render", "CullScriptable",
             "Inl_MainLightShadow", "Inl_DrawOpaqueObjects", "Inl_SSAO", "GC.Collect",
             "Draw Calls Count", "Batches Count",
+            "CR.Car", "CR.Director", "CR.Reaction", "CR.Limits", "CR.LapTimer",
         };
         ProfilerRecorder[] _recorders = new ProfilerRecorder[0];
         readonly List<float[]> _markerMs = new List<float[]>(20000);
@@ -153,6 +154,13 @@ namespace CarRace.UnityGame
             _recorders = new ProfilerRecorder[Markers.Length];
             for (int i = 0; i < Markers.Length; i++)
             {
+                // The game's own markers (CR.) exist only once their scripts first run, after this:
+                // a recorder started by name picks them up when they appear.
+                if (Markers[i].StartsWith("CR."))
+                {
+                    _recorders[i] = ProfilerRecorder.StartNew(ProfilerCategory.Scripts, Markers[i]);
+                    continue;
+                }
                 foreach (var h in handles)
                 {
                     if (ProfilerRecorderHandle.GetDescription(h).Name != Markers[i]) continue;

@@ -88,6 +88,10 @@ namespace CarRace.Track
         public bool Pitting;
         public float PitShiftM;
 
+        /// <summary>Further out than the passing lane, metres, away from the centre on the lane's
+        /// side: room to pass a car standing too near the lane (RaceDriver).</summary>
+        public float LaneShiftM;
+
         /// <summary>On the way to the pit lane: plan with its speeds before driving it, so the
         /// braking for the limit starts on the track. Without it a car followed the right lane's
         /// plan up to the pit lane and arrived at 177 km/h.</summary>
@@ -317,8 +321,14 @@ namespace CarRace.Track
             Vector3 lane = _track.LanePoints[LaneArray][index];
             if (LaneArray == TrackData.PitLaneIndex && PitShiftM != 0f)
                 lane += TrackData.Right(_track.Tangent(_track.Centre, index)) * PitShiftM;
+            else if (LaneArray != TrackData.PitLaneIndex && LaneShiftM != 0f)
+                lane += TrackData.Right(_track.Tangent(_track.Centre, index)) * (_laneSide * LaneShiftM);
             return Vector3.Lerp(racing, lane, _laneBlend);
         }
+
+        /// <summary>Where the car is aiming across the road at a sample, metres from the racing
+        /// line, positive right: the lane it is moving into, as far as it has.</summary>
+        public float AimFromLineM(int index) => _track.LateralOffset(_track.Line, _track.Wrap(index), AimAt(index));
 
         /// <summary>The plan where the car is going: the racing line's, the lane's once in it,
         /// and in between the slower of the two, since the car is on neither.</summary>

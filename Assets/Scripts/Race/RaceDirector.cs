@@ -49,6 +49,10 @@ namespace CarRace.UnityGame
         const float ReactionSeconds = 0.02f;
         const float StuckSeconds = 5f;
 
+        // Stopped close behind a stopped car is waiting to pass it, and is let be longer; past
+        // this it is boxed in, nose to tail, with no room to steer out.
+        const float QueuedStuckSeconds = 12f;
+
         // Off the road or pointing the wrong way, and crawling, is stuck sooner: such a car is
         // not about to drive out of it, and the field keeps arriving.
         const float OffRoadStuckSeconds = 3f;
@@ -306,7 +310,7 @@ namespace CarRace.UnityGame
             _speed = new float[names.Length];
             if (_safetyCar != null) SetUpSafetyCar(names.Length);
             MiniMap map = FindAnyObjectByType<MiniMap>();
-            if (map != null) map.YellowAt = i => Flags != null && Flags.Yellow.Exists(z => RaceFlags.Inside(_track, z, i));
+            if (map != null) map.YellowAt = YellowAtSample;
             _left = new bool[names.Length];
 
             for (int i = 0; i < aiCars.Length; i++) _cars[i] = aiCars[i];
@@ -439,8 +443,13 @@ namespace CarRace.UnityGame
 
         void OnDestroy() => _aiLog?.Dispose();
 
+        // Profiler markers, for the development build's benchmark: what each physics step costs.
+        static readonly Unity.Profiling.ProfilerMarker StepMarker = new Unity.Profiling.ProfilerMarker("CR.Director");
+        static readonly Unity.Profiling.ProfilerMarker ReactionMarker = new Unity.Profiling.ProfilerMarker("CR.Reaction");
+
         void FixedUpdate()
         {
+            using var marker = StepMarker.Auto();
             float dt = Time.fixedDeltaTime;
             _player.Advance(player.transform.position);
             if (_keepsStandings)
@@ -485,6 +494,7 @@ namespace CarRace.UnityGame
             if (_sinceReaction < ReactionSeconds) return;
             float elapsed = _sinceReaction;
             _sinceReaction = 0f;
+            using var reaction = ReactionMarker.Auto();
             LogAi(_raceTime);
 
             for (int i = 0; i < aiCars.Length; i++)
@@ -536,7 +546,8 @@ namespace CarRace.UnityGame
                             || Mathf.Abs(_drivers[i].Path.HeadingErrorDeg) > WrongWayDegrees;
                 bool stuck = (stopped || (lost && speed < CrawlingMs && speed > -CrawlingMs)) && !_drivers[i].InPits;
                 _stuckFor[i] = stuck ? _stuckFor[i] + elapsed : 0f;
-                if (_stuckFor[i] < (lost ? OffRoadStuckSeconds : StuckSeconds)) continue;
+                float limit = lost ? OffRoadStuckSeconds : _drivers[i].Queued ? QueuedStuckSeconds : StuckSeconds;
+                if (_stuckFor[i] < limit) continue;
                 if (AiLogAsked) Debug.Log($"RECOVER t {Time.timeSinceLevelLoad:0.00} {aiCars[i].name} {(lost ? "off road or wrong way" : "stopped")}");
                 aiCars[i].Recover();
                 _stuckFor[i] = 0f;
@@ -915,17 +926,57 @@ namespace CarRace.UnityGame
             return sum / car.Sim.Wheels.Length;
         }
 
-        /// <summary>Where a stuck AI car goes back to: its racing line at its place on the lap,
-        /// pointing along it, a little above the road so it settles onto its wheels.</summary>
+        /// <summary>
+        /// Where a stuck AI car goes back to, pointing along the lap a little above the road so it
+        /// settles onto its wheels: its racing line where it is, or if another car is there, the
+        /// left or right lane beside it, from where it eases back to the line. Put on the line
+        /// regardless, a car boxed in behind one standing on the line was put on top of it.
+        /// </summary>
         (Vector3 position, Quaternion rotation) OnLine(int k)
         {
             PathDriver path = _drivers[k].Path;
-            path.LineOffsetM = 0f;
-            Vec3 at = _track.Line[path.Index];
-            Vec3 along = _track.Tangent(_track.Line, path.Index);
+            int index = path.Index;
+            Vec3 right = TrackData.Right(_track.Tangent(_track.Line, index));
+            float[] offsets =
+            {
+                0f,
+                -_track.LaneHalfM[index] - _track.LineFromCentreM[index],
+                _track.LaneHalfM[index] - _track.LineFromCentreM[index],
+            };
+            float offset = 0f;
+            foreach (float candidate in offsets)
+                if (ClearOfCars(_track.Line[index] + right * candidate, aiCars[k])) { offset = candidate; break; }
+            path.LineOffsetM = offset;
+            Vec3 at = _track.Line[index] + right * offset;
+            Vec3 along = _track.Tangent(_track.Line, index);
             float lift = aiCars[k].Sim.Config.CgHeight + 0.3f;
             return (new Vector3(at.X, at.Y + lift, at.Z),
                     Quaternion.LookRotation(new Vector3(along.X, 0f, along.Z), Vector3.up));
+        }
+
+        /// <summary>Whether a sample is in a yellow zone, for the minimap. A loop, not a lambda
+        /// capturing the sample: the minimap asks for every sample in view every frame.</summary>
+        bool YellowAtSample(int i)
+        {
+            if (Flags == null) return false;
+            for (int z = 0; z < Flags.Yellow.Count; z++)
+                if (RaceFlags.Inside(_track, Flags.Yellow[z], i)) return true;
+            return false;
+        }
+
+        const float RecoveryClearM = 6f;
+
+        /// <summary>No car but <paramref name="self"/> within RecoveryClearM of a point, flat.</summary>
+        bool ClearOfCars(Vec3 point, CarController self)
+        {
+            bool Near(Vector3 p) => new Vector2(p.x - point.X, p.z - point.Z).sqrMagnitude < RecoveryClearM * RecoveryClearM;
+            foreach (CarController car in _cars)
+                if (car != null && car != self && Near(car.transform.position)) return false;
+            if (_remotes != null)
+                foreach (RemoteCar remote in _remotes)
+                    if (remote != null && Near(remote.transform.position)) return false;
+            if (_safetyCar != null && Near(_safetyCar.transform.position)) return false;
+            return true;
         }
 
         int NearestOnLine(Vec3 position)

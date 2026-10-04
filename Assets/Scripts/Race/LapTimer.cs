@@ -66,8 +66,12 @@ namespace CarRace.UnityGame
             System.Array.Fill(_trace, float.NaN);
         }
 
+        // Profiler marker, for the development build's benchmark.
+        static readonly Unity.Profiling.ProfilerMarker StepMarker = new Unity.Profiling.ProfilerMarker("CR.LapTimer");
+
         void FixedUpdate()
         {
+            using var marker = StepMarker.Auto();
             _clock += Time.fixedDeltaTime;
             if (_limits == null) _limits = car.GetComponent<TrackLimitsMonitor>();
             Vector3 position = car.position;
