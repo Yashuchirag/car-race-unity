@@ -351,10 +351,10 @@ namespace CarRace.UnityGame
             for (int i = 0; i < aiCars.Length; i++) _cars[i] = aiCars[i];
             _cars[aiCars.Length] = player;
 
-            // Tyre wear for every car this machine drives, from the lobby (RaceSettings) in a solo
-            // race; a LAN race has none yet. With wear on, the AI stop for tyres at their own
-            // wear, each in a box of its own.
-            TyreWearRate = Lan ? RaceSettings.WearRates[Mathf.Clamp(_lanWear, 0, RaceSettings.WearRates.Length - 1)] : RaceSettings.TyreWearRate;
+            // Tyre wear for every car this machine drives: the lobby's choice, as tyre life in laps
+            // made a rate for this circuit (RaceSettings.RateFor), the host's in a LAN race. With
+            // wear on, the AI stop for tyres at their own wear, each in a box of its own.
+            TyreWearRate = Lan ? RaceSettings.RateFor(_lanWear, gameObject.scene.name) : RaceSettings.TyreWearRate(gameObject.scene.name);
             _remotePits = new bool[names.Length];
             foreach (CarController car in _cars) car.Sim.TyreWearRate = TyreWearRate;
             for (int i = 0; i < aiCars.Length && TyreWearRate > 0f && _track.HasPitLane; i++)

@@ -18,9 +18,35 @@ namespace CarRace.UnityGame
         const string SafetyCarKey = "CarRace.Race.SafetyCar";
         public const int MaxLaps = 20;
 
-        /// <summary>The wear rates on offer, multiples of real wear; 0 is off. At x1 the rear tyres
-        /// last about 30 laps of Royal Park, at x5 about 6.</summary>
-        public static readonly float[] WearRates = { 0f, 1f, 2f, 5f, 10f };
+        /// <summary>
+        /// The tyre wear on offer, as how many laps a set of rear tyres lasts at AI pace on any
+        /// circuit: off, long (15), medium (8), short (4), shown as ~15 LAPS and so on. A rate (multiple of real wear) would make a long
+        /// circuit harsher than a short one: x10 wore a set out in two laps of Ardennes even for
+        /// the AI. Harder driving, sliding and wheelspin, wears faster than this.
+        /// </summary>
+        public static readonly int[] WearLaps = { 0, 15, 8, 4 };
+
+        /// <summary>
+        /// Laps a set of rear tyres lasts at x1, from each circuit's first lap of `--wear` (AI pace
+        /// 0.85; 2026-10-06): the wear rate for a choice is this over the laps chosen.
+        /// </summary>
+        static readonly System.Collections.Generic.Dictionary<string, float> LapsAtX1 = new System.Collections.Generic.Dictionary<string, float>
+        {
+            ["Track Royal Park Speedway"] = 28.6f,    // monza, 3.5% a lap
+            ["Track Ardennes Circuit"] = 21.7f,       // spa, 4.6%
+            ["Track Desert Park Circuit"] = 26.3f,    // bahrain, 3.8%
+            ["Track Ise Bay Circuit"] = 23.3f,        // suzuka, 4.3%
+            ["Track Northants Aerodrome"] = 23.3f,    // silverstone, 4.3%
+            ["Track Airfield Test Circuit"] = 52.6f,  // testcircuit, 1.9%
+        };
+
+        /// <summary>The wear rate (VehicleSim.TyreWearRate) for a choice on a circuit; 0 is off.</summary>
+        public static float RateFor(int choice, string scene)
+        {
+            int laps = WearLaps[Mathf.Clamp(choice, 0, WearLaps.Length - 1)];
+            if (laps <= 0) return 0f;
+            return (LapsAtX1.TryGetValue(scene ?? "", out float life) ? life : 25f) / laps;
+        }
 
         public static int Laps
         {
@@ -29,14 +55,16 @@ namespace CarRace.UnityGame
             set { PlayerPrefs.SetInt(LapsKey, Mathf.Clamp(value, 1, MaxLaps)); PlayerPrefs.Save(); }
         }
 
-        /// <summary>The chosen place in WearRates.</summary>
+        /// <summary>The chosen place in WearLaps. A choice saved when there were five rates (x10 the
+        /// last) reads as SHORT.</summary>
         public static int WearChoice
         {
-            get => Mathf.Clamp(PlayerPrefs.GetInt(WearKey, 0), 0, WearRates.Length - 1);
-            set { PlayerPrefs.SetInt(WearKey, Mathf.Clamp(value, 0, WearRates.Length - 1)); PlayerPrefs.Save(); }
+            get => Mathf.Clamp(PlayerPrefs.GetInt(WearKey, 0), 0, WearLaps.Length - 1);
+            set { PlayerPrefs.SetInt(WearKey, Mathf.Clamp(value, 0, WearLaps.Length - 1)); PlayerPrefs.Save(); }
         }
 
-        public static float TyreWearRate => Override("-tyreWear", out float rate) ? rate : WearRates[WearChoice];
+        /// <summary>The solo race's wear rate on a circuit; -tyreWear N sets the rate itself.</summary>
+        public static float TyreWearRate(string scene) => Override("-tyreWear", out float rate) ? rate : RateFor(WearChoice, scene);
 
         public static bool SafetyCarChoice
         {
@@ -50,7 +78,11 @@ namespace CarRace.UnityGame
         public static bool SafetyCar => SafetyCarAt >= 0f
             || SafetyCarChoice && Array.IndexOf(Environment.GetCommandLineArgs(), "-benchmark") < 0;
 
-        public static string WearLabel(int choice) => WearRates[choice] <= 0f ? "OFF" : $"x{WearRates[choice]:0}";
+        public static string WearLabel(int choice)
+        {
+            choice = Mathf.Clamp(choice, 0, WearLaps.Length - 1);
+            return WearLaps[choice] <= 0 ? "OFF" : $"~{WearLaps[choice]} LAPS";   // the tyres' life: a name (SHORT) wrapped in the row
+        }
 
         static bool Override(string flag, out float value)
         {

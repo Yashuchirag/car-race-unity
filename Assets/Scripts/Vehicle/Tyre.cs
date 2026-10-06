@@ -36,13 +36,21 @@ namespace CarRace.Vehicle
     /// <summary>
     /// How grip falls as a tyre wears: 4% by WearCliff, then fast, to WornGrip when worn out.
     /// The cliff is what makes a stop worth its time: before it a worn tyre costs little, past
-    /// it each lap costs more than the one before.
+    /// it each lap costs more than the one before. Worn out was 80% of new, and a car on it
+    /// drove much as on new tyres; at 55% it slides everywhere.
+    ///
+    /// Driven on worn out for PunctureAfterM, a tyre punctures: PuncturedGrip of new, and a drag
+    /// at that corner growing with speed (PunctureDragPerMs), so the car pulls to that side and
+    /// can only limp to the pits. New tyres clear it.
     /// </summary>
     public static class TyreWear
     {
         public const float WearCliff = 0.6f;
         public const float GripAtCliff = 0.96f;
-        public const float WornGrip = 0.80f;
+        public const float WornGrip = 0.55f;
+        public const float PunctureAfterM = 2000f;
+        public const float PuncturedGrip = 0.25f;
+        public const float PunctureDragPerMs = 300f;   // N per m/s of the wheel's own speed
 
         /// <summary>Share of a new tyre's grip at <paramref name="wear"/>, 0 new to 1 worn out.
         /// Exactly 1 for a new tyre, so wear switched off changes nothing.</summary>
@@ -97,7 +105,12 @@ namespace CarRace.Vehicle
         /// <summary>How worn the tyre is, 0 new to 1 worn out. Not cleared by Reset: a recovery
         /// does not fit new tyres, only VehicleSim.FitNewTyres does.</summary>
         public float Wear;
-        public float GripFactor => TyreWear.Grip(Wear);
+
+        /// <summary>Metres driven worn out, towards a puncture, and whether it has punctured. Kept
+        /// through a recovery, like Wear.</summary>
+        public float WornDistanceM;
+        public bool Punctured;
+        public float GripFactor => Punctured ? TyreWear.PuncturedGrip : TyreWear.Grip(Wear);
 
         public ref TyreConfig Tyre(CarConfig cfg)
             => ref IsFront ? ref cfg.TyreFront : ref cfg.TyreRear;

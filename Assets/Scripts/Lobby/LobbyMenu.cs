@@ -342,11 +342,11 @@ namespace CarRace.UnityGame
                     y = laps.yMax + Hud.Px(6f);
 
                     // Tyre wear and the safety car, likewise: the host sets them, everyone sees them.
-                    int wear = Mathf.Clamp(lobby.TyreWear, 0, RaceSettings.WearRates.Length - 1);
+                    int wear = Mathf.Clamp(lobby.TyreWear, 0, RaceSettings.WearLaps.Length - 1);
                     if (hosting)
                     {
                         SettingRow(x, ref y, width, "TYRE WEAR", RaceSettings.WearLabel(wear),
-                                   wear > 0, wear < RaceSettings.WearRates.Length - 1, step => session.Host.SetTyreWear(wear + step));
+                                   wear > 0, wear < RaceSettings.WearLaps.Length - 1, step => session.Host.SetTyreWear(wear + step), WearValueWidth);
                         SettingRow(x, ref y, width, "SAFETY CAR", lobby.SafetyCar ? "ON" : "OFF",
                                    lobby.SafetyCar, !lobby.SafetyCar, step => session.Host.SetSafetyCar(step > 0));
                     }
@@ -357,8 +357,8 @@ namespace CarRace.UnityGame
                             var row = new Rect(x, y, width, Hud.Px(40f));
                             Hud.Rounded(row, Row);
                             GUI.Label(new Rect(row.x + Hud.Px(12f), row.y, row.width, row.height), label, _text);
-                            _text.alignment = TextAnchor.MiddleCenter;
-                            GUI.Label(new Rect(row.xMax - Hud.Px(80f), row.y, Hud.Px(60f), row.height), value, _text);
+                            _text.alignment = TextAnchor.MiddleRight;
+                            GUI.Label(new Rect(row.xMax - Hud.Px(20f + WearValueWidth), row.y, Hud.Px(WearValueWidth), row.height), value, _text);
                             _text.alignment = TextAnchor.MiddleLeft;
                             y = row.yMax + Hud.Px(6f);
                         }
@@ -385,13 +385,17 @@ namespace CarRace.UnityGame
         }
 
         /// <summary>A row with a value and minus and plus, as the LAN host's AI CARS and LAPS.</summary>
-        void SettingRow(float x, ref float y, float width, string label, string value, bool down, bool up, Action<int> change)
+        /// <summary>The tyre wear row's value, OFF to ~15 LAPS, needs more room than a number.</summary>
+        const float WearValueWidth = 110f;
+
+        void SettingRow(float x, ref float y, float width, string label, string value, bool down, bool up, Action<int> change,
+                        float valueWidth = 60f)
         {
             var row = new Rect(x, y, width, Hud.Px(40f));
             Hud.Rounded(row, Row);
             GUI.Label(new Rect(row.x + Hud.Px(12f), row.y, row.width, row.height), label, _text);
             _text.alignment = TextAnchor.MiddleCenter;
-            var shown = new Rect(row.xMax - Hud.Px(110f), row.y, Hud.Px(60f), row.height);
+            var shown = new Rect(row.xMax - Hud.Px(50f + valueWidth), row.y, Hud.Px(valueWidth), row.height);
             GUI.Label(shown, value, _text);
             _text.alignment = TextAnchor.MiddleLeft;
             if (Button(new Rect(shown.x - Hud.Px(36f), row.y + Hud.Px(5f), Hud.Px(30f), Hud.Px(30f)), "−", down)) change(-1);

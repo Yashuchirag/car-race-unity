@@ -312,8 +312,8 @@ namespace CarRace.UnityGame
             SettingRow(area.x, ref y, area.width, "LAPS", RaceSettings.Laps.ToString(),
                        RaceSettings.Laps > 1, RaceSettings.Laps < RaceSettings.MaxLaps, step => RaceSettings.Laps += step);
             SettingRow(area.x, ref y, area.width, "TYRE WEAR", RaceSettings.WearLabel(RaceSettings.WearChoice),
-                       RaceSettings.WearChoice > 0, RaceSettings.WearChoice < RaceSettings.WearRates.Length - 1,
-                       step => RaceSettings.WearChoice += step);
+                       RaceSettings.WearChoice > 0, RaceSettings.WearChoice < RaceSettings.WearLaps.Length - 1,
+                       step => RaceSettings.WearChoice += step, WearValueWidth);
             SettingRow(area.x, ref y, area.width, "SAFETY CAR", RaceSettings.SafetyCarChoice ? "ON" : "OFF",
                        RaceSettings.SafetyCarChoice, !RaceSettings.SafetyCarChoice,
                        step => RaceSettings.SafetyCarChoice = step > 0);

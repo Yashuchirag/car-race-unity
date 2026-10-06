@@ -453,7 +453,7 @@ namespace CarRace.Track
             PlannedSpeedMs = PlannedSpeed(speed) * OffsetSpeedScale()
                            * MathF.Max(0.7f, 1f - WideLiftPerM * _wide)
                            * (SurfaceGrip < OffRoadGrip ? MathF.Sqrt(Clamp(SurfaceGrip, 0.1f, 1f)) : 1f)
-                           * MathF.Sqrt(Clamp(TyreGrip, 0.1f, 1f));
+                           * Clamp(TyreGrip, 0.1f, 1f);
             TargetSpeedMs = SpeedCapMs >= 0f && PlannedSpeedMs > SpeedCapMs
                 ? SpeedCapMs : PlannedSpeedMs;
 

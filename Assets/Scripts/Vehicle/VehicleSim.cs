@@ -67,7 +67,12 @@ namespace CarRace.Vehicle
         /// <summary>Four new tyres, as at a pit stop.</summary>
         public void FitNewTyres()
         {
-            foreach (var w in Wheels) w.Wear = 0f;
+            foreach (var w in Wheels)
+            {
+                w.Wear = 0f;
+                w.WornDistanceM = 0f;
+                w.Punctured = false;
+            }
         }
 
         /// <summary>
@@ -353,6 +358,11 @@ namespace CarRace.Vehicle
                 float sliding = MathF.Abs(w.ForceLong * (w.AngularVelocity * tyre.Radius - vLong))
                               + MathF.Abs(w.ForceLat * vLat);
                 w.Wear = MathF.Min(1f, w.Wear + sliding * dt * TyreWearRate / tyre.WearEnergy);
+                if (w.Wear >= 1f && !w.Punctured)
+                {
+                    w.WornDistanceM += MathF.Abs(vLong) * dt;
+                    w.Punctured = w.WornDistanceM >= TyreWear.PunctureAfterM;
+                }
             }
 
             IntegrateWheel(w, w.ForceLong, inertia, tyre.Radius, dt);
@@ -360,6 +370,7 @@ namespace CarRace.Vehicle
             // Vertical and longitudinal forces act at the patch, which is what
             // gives load transfer, squat and dive. Lateral acts at the roll centre.
             wrench.AddAt(forward * w.ForceLong + normal * w.Load, offset);
+            if (w.Punctured && w.Grounded) wrench.AddAt(-forward * (vLong * TyreWear.PunctureDragPerMs), offset);
             wrench.AddAt(right * w.ForceLat, lateralOffset);
         }
 

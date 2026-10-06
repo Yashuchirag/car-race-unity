@@ -65,6 +65,13 @@ namespace CarRace.UnityGame
                 Color colour = wear >= 1f ? new Color(0.9f, 0.15f, 0.1f)
                              : wear >= TyreWear.WearCliff ? new Color(1f, 0.6f, 0.1f) : new Color(0.2f, 0.75f, 0.3f);
                 Hud.Rounded(tyre, new Color(0.15f, 0.15f, 0.18f));
+                if (wheels[i].Punctured)
+                {
+                    // Flat: the whole tyre red, flashing, until new tyres are on.
+                    Hud.Rounded(tyre, new Color(0.9f, 0.15f, 0.1f, 0.55f + 0.45f * Mathf.Abs(Mathf.Sin(Time.time * 4f))));
+                    GUI.Label(tyre, "FLAT", _tick);
+                    continue;
+                }
                 float life = Mathf.Clamp01(1f - wear);
                 Hud.Rounded(new Rect(tyre.x, tyre.yMax - tyre.height * life, tyre.width, tyre.height * life), colour);
                 GUI.Label(tyre, $"{life * 100f:0}", _tick);
