@@ -105,7 +105,7 @@ namespace CarRace.Track
         public enum Ruling { None, Warning, Penalty, Disqualified, GiveBack }
 
         /// <summary>What a ruling is for.</summary>
-        public enum Cause { TrackLimits, Cut, PlaceKept, YellowFlag, SafetyCar, Recovery, PitSpeeding }
+        public enum Cause { TrackLimits, Cut, PlaceKept, YellowFlag, SafetyCar, Recovery, PitSpeeding, PassedSafetyCar }
 
         public sealed class Event
         {
@@ -290,6 +290,18 @@ namespace CarRace.Track
             Entry entry = Entries[car];
             if (entry.Disqualified) return null;
             return Penalise(car, Cause.SafetyCar, PenaltySeconds, passed, time);
+        }
+
+        /// <summary>Passing the safety car itself, and not dropping back behind it: worse than
+        /// passing another car, as it is in real racing.</summary>
+        public const float PassedSafetyCarSeconds = 10f;
+
+        /// <summary>Ahead of the safety car and not dropped back in time: PassedSafetyCarSeconds.</summary>
+        public Event PassedSafetyCar(int car, float time)
+        {
+            Entry entry = Entries[car];
+            if (entry.Finished || entry.Disqualified) return null;
+            return Penalise(car, Cause.PassedSafetyCar, PassedSafetyCarSeconds, -1, time);
         }
 
         /// <summary>A penalty of <paramref name="seconds"/>, the black flag if it is the

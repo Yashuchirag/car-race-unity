@@ -231,6 +231,14 @@ namespace CarRace.UnityGame
         /// <summary>Where the safety car is: the host's own, or on a LAN client the host's word.</summary>
         public SafetyCar.Phase SafetyCarPhase => _safety != null ? _safety.State : _lanSafetyPhase;
         public bool SafetyCarOut => SafetyCarPhase != SafetyCar.Phase.In;
+        /// <summary>The race time a car ahead of the safety car must drop back behind it by, or -1:
+        /// the host's own judgement, or on a LAN client the host's.</summary>
+        public float DropBackBy(int entry)
+        {
+            float[] by = _safety != null ? _safety.DropBackBy : _lanDropBackBy;
+            return by != null && entry >= 0 && entry < by.Length ? by[entry] : -1f;
+        }
+        float[] _lanDropBackBy;
 
         /// <summary>The safety car's car, which a LAN host sends with its own cars.</summary>
         public CarController SafetyCarCar => _safety != null ? _safetyCar : null;
@@ -908,7 +916,10 @@ namespace CarRace.UnityGame
             SafetyCar.Phase was = _safety.State;
             foreach (var (car, passed) in _safety.Update(_track, _flags, _flagIndex, _flagProgress, _speed, _trouble,
                                                          _stopped, _racing, _inPits, leaderLaps, raceLaps, _raceTime, elapsed))
-                _control.SafetyCarPass(car, passed, _raceTime);
+            {
+                if (passed < 0) _control.PassedSafetyCar(car, _raceTime);
+                else _control.SafetyCarPass(car, passed, _raceTime);
+            }
             if (_safety.State != was) Debug.Log($"SAFETY CAR t {_raceTime:0.0} {_safety.State}, leader on lap {leaderLaps + 1}");
             foreach (RaceDriver d in _drivers) { d.UnderSafetyCar = _safety.Out; d.SafetyCarShare = _safety.Share; }
             if (_playerDriver != null) { _playerDriver.UnderSafetyCar = _safety.Out; _playerDriver.SafetyCarShare = _safety.Share; }
@@ -957,6 +968,8 @@ namespace CarRace.UnityGame
                 flags.InYellow[e] = (sbyte)_flags.InYellow[e];
                 flags.BlueFor[e] = (sbyte)BlueFor(e);
             }
+            flags.DropBackBy = new float[n];
+            for (int e = 0; e < n; e++) flags.DropBackBy[e] = DropBackBy(e);
             return flags;
         }
 
@@ -966,6 +979,7 @@ namespace CarRace.UnityGame
         {
             if (_flags == null || _control == null) return;
             _lanSafetyPhase = (SafetyCar.Phase)flags.SafetyCar;
+            _lanDropBackBy = flags.DropBackBy;
             _flags.Yellow.Clear();
             foreach (var z in flags.Zones)
                 _flags.Yellow.Add(new RaceFlags.Zone { Car = z.Car, From = z.From, To = z.To, Until = float.PositiveInfinity });

@@ -98,7 +98,8 @@ namespace CarRace.Net
     /// <summary>
     /// The marshals, as the host sees them, for everyone: the yellow zones, the flag each car is
     /// shown (the car in trouble whose zone it is in, the car about to lap it; -1 for none),
-    /// places owed back, and the safety car's phase (the game's SafetyCar.Phase; 0 is in).
+    /// places owed back, the safety car's phase (the game's SafetyCar.Phase; 0 is in), and the
+    /// race time each car ahead of the safety car must drop back behind it by (-1 for none).
     /// Cars by grid slot.
     /// </summary>
     public sealed class FlagsState
@@ -107,6 +108,7 @@ namespace CarRace.Net
         public FlagZone[] Zones = Array.Empty<FlagZone>();
         public sbyte[] InYellow = Array.Empty<sbyte>();
         public sbyte[] BlueFor = Array.Empty<sbyte>();
+        public float[] DropBackBy = Array.Empty<float>();
         public FlagOwed[] Owed = Array.Empty<FlagOwed>();
     }
 
@@ -127,7 +129,7 @@ namespace CarRace.Net
     public static class Control
     {
         /// <summary>Bumped whenever any message here or a datagram changes meaning.</summary>
-        public const byte Version = 5;
+        public const byte Version = 6;
 
         public enum Type : byte { Hello = 1, Welcome, Reject, Lobby, Setup, Start, Ready, Go, Standings, Return, Report, Flags, Rulings }
 
@@ -221,7 +223,12 @@ namespace CarRace.Net
             w.Write((byte)flags.Zones.Length);
             foreach (FlagZone z in flags.Zones) { w.Write(z.Car); w.Write(z.From); w.Write(z.To); }
             w.Write((byte)flags.InYellow.Length);
-            for (int i = 0; i < flags.InYellow.Length; i++) { w.Write(flags.InYellow[i]); w.Write(flags.BlueFor[i]); }
+            for (int i = 0; i < flags.InYellow.Length; i++)
+            {
+                w.Write(flags.InYellow[i]);
+                w.Write(flags.BlueFor[i]);
+                w.Write(i < flags.DropBackBy.Length ? flags.DropBackBy[i] : -1f);
+            }
             w.Write((byte)flags.Owed.Length);
             foreach (FlagOwed o in flags.Owed) { w.Write(o.Car); w.Write(o.Passed); w.Write(o.DeadlineS); }
         });
@@ -235,7 +242,13 @@ namespace CarRace.Net
             int cars = r.ReadByte();
             flags.InYellow = new sbyte[cars];
             flags.BlueFor = new sbyte[cars];
-            for (int i = 0; i < cars; i++) { flags.InYellow[i] = r.ReadSByte(); flags.BlueFor[i] = r.ReadSByte(); }
+            flags.DropBackBy = new float[cars];
+            for (int i = 0; i < cars; i++)
+            {
+                flags.InYellow[i] = r.ReadSByte();
+                flags.BlueFor[i] = r.ReadSByte();
+                flags.DropBackBy[i] = r.ReadSingle();
+            }
             flags.Owed = new FlagOwed[r.ReadByte()];
             for (int i = 0; i < flags.Owed.Length; i++)
                 flags.Owed[i] = new FlagOwed { Car = r.ReadByte(), Passed = r.ReadByte(), DeadlineS = r.ReadSingle() };

@@ -147,10 +147,21 @@ namespace CarRace.UnityGame
                 return;
             }
 
+            // Ahead of the safety car: drop back behind it before the time runs out. Over the
+            // other banners, like a place owed, since it is one you can still act on.
+            float dropBackBy = _director.DropBackBy(_entry);
+            if (dropBackBy >= 0f)
+            {
+                float left = Mathf.Max(0f, dropBackBy - _director.RaceTime);
+                DrawBanner(false, true, $"DROP BACK BEHIND THE SAFETY CAR  ·  {left:0} s",
+                           $"You passed the safety car. Let it by, or {RaceControl.PassedSafetyCarSeconds:0} s.");
+                return;
+            }
+
             if (Time.time < _phaseUntil && _phase == SafetyCar.Phase.Deployed)
             {
                 DrawBanner(false, true, "SAFETY CAR DEPLOYED",
-                           "No overtaking. Close up behind the car ahead; the field queues behind the safety car.");
+                           "No overtaking, the safety car included. Close up behind the car ahead; the field queues behind the safety car.");
                 return;
             }
             if (Time.time < _phaseUntil && _phase == SafetyCar.Phase.InThisLap)
@@ -168,6 +179,7 @@ namespace CarRace.UnityGame
                            : _banner.Cause == RaceControl.Cause.SafetyCar ? $"Passed {other} under the safety car"
                            : _banner.Cause == RaceControl.Cause.Recovery ? "Recovered with R from off the track"
                            : _banner.Cause == RaceControl.Cause.Cut ? "Corner cut: you gained by leaving the track"
+                           : _banner.Cause == RaceControl.Cause.PassedSafetyCar ? "Passed the safety car and did not drop back"
                            : _banner.Cause == RaceControl.Cause.PitSpeeding ? $"Pit lane speeding: over {RaceControl.PitSpeedingKph:0} km/h past the entry line"
                            : "Track limits: four wheels off at a corner";
             switch (_banner.Ruling)

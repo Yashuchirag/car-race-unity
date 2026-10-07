@@ -24,6 +24,10 @@ namespace CarRace.Track
     /// Ending: it is in the pit lane; the leader sets the pace, still with no passing, and green
     /// comes as the leader crosses the line. Passes made from deployment to green are penalised
     /// then, leaving aside any car that pitted or was in trouble meanwhile.
+    ///
+    /// Nobody may pass the safety car itself while it leads the field on the road, from leaving
+    /// the pit lane to lining up for the pit entry. A car that gets ahead of it has
+    /// DropBackSeconds to drop back behind it (DropBackBy) and is penalised if it does not.
     /// </summary>
     public sealed class SafetyCar
     {
@@ -45,6 +49,11 @@ namespace CarRace.Track
         /// <summary>Queued: within this many seconds, plus QueueSlackM, of the car ahead.</summary>
         public const float QueueSeconds = 2f;
         public const float QueueSlackM = 15f;
+        /// <summary>Seconds a car that got ahead of it has to drop back behind it.</summary>
+        public const float DropBackSeconds = 5f;
+        /// <summary>A car ahead of it by up to this much that was behind it a look ago passed it;
+        /// further ahead, it came round from behind on the far side of the lap.</summary>
+        const float PassedWithinM = 100f;
 
         public readonly RaceDriver Driver;
         public Phase State { get; private set; } = Phase.In;
@@ -59,6 +68,11 @@ namespace CarRace.Track
         readonly float[] _stood;
         readonly float[] _progressAtStart;
         readonly bool[] _excused;
+        readonly float[] _aheadM;   // each car's distance ahead of it on the lap, NaN while not judged
+
+        /// <summary>For each car ahead of it that must drop back, the race time it must do so by;
+        /// otherwise -1.</summary>
+        public readonly float[] DropBackBy;
         int _lapOut = -LapsBetween;
         bool _forced, _queuedOnce;
         int _lapsAtEnding;
@@ -71,6 +85,9 @@ namespace CarRace.Track
             _stood = new float[cars];
             _progressAtStart = new float[cars];
             _excused = new bool[cars];
+            _aheadM = new float[cars];
+            DropBackBy = new float[cars];
+            for (int i = 0; i < cars; i++) { _aheadM[i] = float.NaN; DropBackBy[i] = -1f; }
         }
 
         /// <summary>Whether the field is under it: no passing from deployment to green.</summary>
@@ -90,7 +107,8 @@ namespace CarRace.Track
         /// One look at the field. <paramref name="stopped"/> is each car standing still on the road
         /// (not in the pit lane), <paramref name="trouble"/> each car stopped or spun, as for
         /// RaceFlags; <paramref name="leaderLaps"/> the laps the leader has completed. Returns the
-        /// passes made under it, as (passer, passed), at the green and only then.
+        /// passes made under it, as (passer, passed), at the green and only then; and as (car, -1)
+        /// each car that passed the safety car itself and did not drop back in time.
         /// </summary>
         public List<(int Car, int Passed)> Update(TrackData track, RaceFlags flags, int[] index, float[] progressM,
                                                   float[] speedMs, bool[] trouble, bool[] stopped, bool[] racing,
@@ -107,6 +125,7 @@ namespace CarRace.Track
             int scIndex = Driver.Path.Index;
             bool crossed = _lastIndex >= 0 && scIndex < _lastIndex - track.Count / 2;
             _lastIndex = scIndex;
+            PassedIt(track, progressM, trouble, racing, pitting, time, passes);
 
             switch (State)
             {
@@ -198,6 +217,39 @@ namespace CarRace.Track
             {
                 _progressAtStart[i] = progressM[i];
                 _excused[i] = trouble[i] || pitting[i] || !racing[i];
+            }
+        }
+
+        /// <summary>
+        /// Who has got ahead of it while it leads the field on the road: each such car is given
+        /// DropBackSeconds to drop back behind it, and added to <paramref name="passes"/> as
+        /// (car, -1) if it has not. Off the road, in the pit lane or lining up for it, nothing is
+        /// judged and nothing is owed.
+        /// </summary>
+        void PassedIt(TrackData track, float[] progressM, bool[] trouble, bool[] racing, bool[] pitting,
+                      float time, List<(int, int)> passes)
+        {
+            bool judging = (State == Phase.Leading || State == Phase.InThisLap) && Driver.Pit == RaceDriver.PitState.Racing;
+            float length = track.LengthM;
+            float scM = Driver.Path.Index * track.SampleSpacingM;
+            for (int car = 0; car < _cars; car++)
+            {
+                if (!judging || !racing[car] || pitting[car] || trouble[car])
+                {
+                    _aheadM[car] = float.NaN;
+                    DropBackBy[car] = -1f;
+                    continue;
+                }
+                float ahead = ((progressM[car] - scM) % length + 1.5f * length) % length - 0.5f * length;
+                if (_aheadM[car] <= 0f && ahead > 0f && ahead < PassedWithinM) DropBackBy[car] = time + DropBackSeconds;
+                _aheadM[car] = ahead;
+                if (DropBackBy[car] < 0f) continue;
+                if (ahead <= 0f) DropBackBy[car] = -1f;
+                else if (time >= DropBackBy[car])
+                {
+                    passes.Add((car, -1));
+                    DropBackBy[car] = -1f;
+                }
             }
         }
 
