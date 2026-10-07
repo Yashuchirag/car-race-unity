@@ -247,12 +247,20 @@ namespace CarRace.UnityGame
                 case "aerial":
                 {
                     camera.fieldOfView = 50f;
+                    // From the air the terrain's distant patches are simplified (heightmapPixelError
+                    // 5), and rise over the road on alternate frames: the far road flickers. Full
+                    // detail costs nothing here, the shot being rendered offline.
+                    foreach (var terrain in FindObjectsByType<Terrain>(FindObjectsSortMode.None)) terrain.heightmapPixelError = 1f;
+                    // The distance fog is set for a driver's eye; a kilometre of it turns the land grey.
+                    RenderSettings.fogDensity *= 0.4f;
+                    RenderSettings.fogStartDistance *= 2.5f;
+                    RenderSettings.fogEndDistance *= 2.5f;
                     yield return Until(2f);
                     yield return Record(5f, t =>
                     {
                         float yaw = (35f + 6f * t) * Mathf.Deg2Rad;
-                        var offset = new Vector3(Mathf.Sin(yaw), 0f, Mathf.Cos(yaw)) * track.Reach * 0.85f;
-                        camera.transform.position = track.Middle + offset + Vector3.up * track.Reach * 0.45f;
+                        var offset = new Vector3(Mathf.Sin(yaw), 0f, Mathf.Cos(yaw)) * track.Reach * 0.7f;
+                        camera.transform.position = track.Middle + offset + Vector3.up * track.Reach * 0.32f;
                         camera.transform.LookAt(track.Middle);
                     });
                     break;
