@@ -84,7 +84,8 @@ namespace CarRace.UnityGame
             if (kind == TrackLimits.Kind.None) return;
             if (kind == TrackLimits.Kind.TrackLimits || kind == TrackLimits.Kind.Cut || kind == TrackLimits.Kind.Recovery)
                 Offences++;
-            if (RaceDirector.AiLogAsked)
+            // Your own car's always, so a lap reported invalid can be traced in Player.log.
+            if (RaceDirector.AiLogAsked || GetComponent<DriverInput>() != null)
                 Debug.Log($"LIMITS t {Time.timeSinceLevelLoad:0.00} {name} {kind}: drove {Judge.LastDrivenM:0.0} m " +
                           $"where the road needs {Judge.LastLegalM:0.0} m");
             Judged?.Invoke(kind);

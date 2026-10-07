@@ -161,6 +161,7 @@ namespace CarRace.UnityGame
             _lastLap = lap;
             _lastLapInvalid = invalid;
             _laps++;
+            Debug.Log($"LAP {_laps} t {Time.timeSinceLevelLoad:0.00} {Format(lap)} {(invalid ? "INVALID" : "valid")}, {Offences} offences so far");
             if (!invalid && (_bestLap < 0f || lap < _bestLap))
             {
                 _banner = $"NEW BEST LAP   {Format(lap)}";
