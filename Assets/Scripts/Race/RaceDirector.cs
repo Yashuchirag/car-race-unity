@@ -139,6 +139,64 @@ namespace CarRace.UnityGame
             return metres <= PitApproachM ? PitWay.Approach : PitWay.None;
         }
         const float PitApproachM = 600f;
+
+        /// <summary>
+        /// Metres until one of your tyres punctures at the rate they have been wearing over about
+        /// the last lap: to 0% at that rate, then TyreWear.PunctureAfterM on it; 0 punctured,
+        /// infinity with wear off or no wear yet. For the warning before the pit entry.
+        /// </summary>
+        public float MetresToPuncture { get; private set; } = float.PositiveInfinity;
+
+        /// <summary>The length of a lap, metres.</summary>
+        public float LapMetres => _track != null ? _track.LengthM : 0f;
+
+        /// <summary>A puncture is expected before you come round to the pit entry again, judged from
+        /// <paramref name="metresToPitLane"/> away: stop this lap.</summary>
+        public bool PunctureBeforeNextStop(float metresToPitLane) => MetresToPuncture < metresToPitLane + LapMetres;
+
+        // Wear history every WearSampleM of your progress, kept over WearWindowM, for the rate.
+        readonly System.Collections.Generic.Queue<(float at, float[] wear)> _wearHistory = new System.Collections.Generic.Queue<(float, float[])>();
+        const float WearSampleM = 50f, WearWindowM = 3000f;
+        float _lastWearAt;
+
+        void TrackTyreWear()
+        {
+            if (TyreWearRate <= 0f || _track == null) { MetresToPuncture = float.PositiveInfinity; return; }
+            Wheel[] wheels = player.Sim.Wheels;
+            float at = _player.ProgressM(_track);
+            if (_wearHistory.Count > 0 && at < _lastWearAt - 50f) _wearHistory.Clear();   // a restart
+            if (_wearHistory.Count == 0 || at - _lastWearAt >= WearSampleM)
+            {
+                _wearHistory.Enqueue((at, System.Array.ConvertAll(wheels, w => w.Wear)));   // every 50 m, not every step
+                _lastWearAt = at;
+                while (_wearHistory.Count > 2 && at - _wearHistory.Peek().at > Mathf.Max(WearWindowM, LapMetres)) _wearHistory.Dequeue();
+            }
+            var (from, then) = _wearHistory.Peek();
+            float span = at - from;
+            float soonest = float.PositiveInfinity;
+            for (int k = 0; k < wheels.Length; k++)
+            {
+                Wheel w = wheels[k];
+                float left;
+                if (w.Punctured) left = 0f;
+                else if (w.Wear >= 1f) left = TyreWear.PunctureAfterM - w.WornDistanceM;
+                else
+                {
+                    float perMetre = span > 200f ? (w.Wear - then[k]) / span : 0f;
+                    left = perMetre > 1e-7f ? (1f - w.Wear) / perMetre + TyreWear.PunctureAfterM : float.PositiveInfinity;
+                }
+                soonest = Mathf.Min(soonest, left);
+            }
+            MetresToPuncture = soonest;
+
+            if (AiLogAsked && PitGuide(out float toPit) == PitWay.Approach && toPit <= 400f && _predictionLoggedLap != _player.Laps)
+            {
+                _predictionLoggedLap = _player.Laps;
+                Debug.Log($"PIT t {_raceTime:0.00} 400 m before the pit entry: worst tyre {Mathf.Max(wheels[0].Wear, wheels[1].Wear, wheels[2].Wear, wheels[3].Wear) * 100f:0}% worn, "
+                          + $"puncture in {MetresToPuncture:0} m, {(PunctureBeforeNextStop(toPit) ? "PIT THIS LAP shown" : "no warning")}");
+            }
+        }
+        int _predictionLoggedLap = int.MinValue;
         public RaceDriver PitDriver => _pitDriver;
         public float TyreWearRate { get; private set; }
 
@@ -492,6 +550,7 @@ namespace CarRace.UnityGame
             using var marker = StepMarker.Auto();
             float dt = Time.fixedDeltaTime;
             _player.Advance(player.transform.position);
+            TrackTyreWear();
             if (_keepsStandings)
                 foreach (var pair in _remoteEntry)
                     if (pair.Key != null) pair.Value.Progress.Advance(pair.Key.GetComponent<Rigidbody>().position);
@@ -562,6 +621,7 @@ namespace CarRace.UnityGame
                                          _track.LateralOffset(_track.Line, _player.Index, playerPosition),
                                          _playerPlan);
             _field[aiCars.Length].Pitting = _pitting;
+            _field[aiCars.Length].PlanIsGuess = true;   // your pace is assumed: the AI judge you by what you do too
             for (int i = 0; i < aiCars.Length; i++) _field[i].Pitting = _drivers[i].Path.Pitting;
             for (int i = 0; i < aiCars.Length; i++)
             {
@@ -571,7 +631,11 @@ namespace CarRace.UnityGame
                 _drivers[i].LapsLeft = raceLaps - _control.Entries[_aiEntry[i]].LapsComplete - 1;
             }
             // The other players' cars, seen as the player is: the AI assume the same pace.
-            for (int r = 0; r < remotes; r++) _field[aiCars.Length + 1 + r] = Seen(_remotes[r]);
+            for (int r = 0; r < remotes; r++)
+            {
+                _field[aiCars.Length + 1 + r] = Seen(_remotes[r]);
+                _field[aiCars.Length + 1 + r].PlanIsGuess = true;
+            }
             if (_safety != null)
             {
                 PathDriver path = _safety.Driver.Path;

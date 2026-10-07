@@ -44,6 +44,10 @@ namespace CarRace.Track
             /// cause.</summary>
             public bool Gone;
 
+            /// <summary>Its Plan is a guess, not its driver's: a person's car, whose pace is
+            /// assumed. Judged by what it does as well (see HeldUpSeconds).</summary>
+            public bool PlanIsGuess;
+
             /// <summary>In the pit lane (PathDriver.Pitting): where it will be is not its lane's
             /// path, so others judge it by where it is.</summary>
             public bool Pitting;
@@ -212,6 +216,12 @@ namespace CarRace.Track
         public float PassRetrySeconds = 5f;
         public float PassedM = 10f;
 
+        /// <summary>Held up this long, below HeldShare of its own plan, behind a car whose plan is
+        /// a guess (Seen.PlanIsGuess), it tries to pass that car whatever the plans say.</summary>
+        public float HeldUpSeconds = 3f;
+        public float HeldShare = 0.95f;
+        public float HeldWithinM = 80f;
+
         /// <summary>How long stopped behind a stopped car before passing it anyway.</summary>
         public float StrandedSeconds = 3f;
 
@@ -259,6 +269,7 @@ namespace CarRace.Track
 
         /// <summary>How far behind it looks before moving across to pass.</summary>
         public float LookBehindM = 10f;
+        public float AlongsideBehindM = 5f;
 
         /// <summary>How hard it corrects the gap to the car ahead, per second.</summary>
         public float GapGain = 1.2f;
@@ -319,6 +330,8 @@ namespace CarRace.Track
         int _passingCandidate = -1;
         float _retryIn;
         float _strandedFor;     // stopped behind a stopped car, seconds
+        float _heldFor;         // held up behind _heldBy, seconds (HeldUpSeconds)
+        int _heldBy = -1;
         bool _gotGoing;         // has been above TroubleMinSpeedMs since the start: off the grid
         float[] _standingFor;   // per car in the field, seconds stood on the road (Standing)
         readonly Dictionary<IReadOnlyList<float>, float> _lapSeconds =
@@ -594,7 +607,10 @@ namespace CarRace.Track
                           && field[i].SpeedMs >= TroubleMinSpeedMs;
                 if (!queue && MathF.Abs(field[i].LateralM - self.LateralM) > InTheWayM
                     && i != _giveWayTo && !GiveUpCorner(track, self, field[i], me, i, gap)
-                    && !PathsMeet(track, self, field[i], gap)) continue;
+                    && (i == _passing && field[i].PlanIsGuess || !PathsMeet(track, self, field[i], gap))) continue;
+                // (Passing a car whose plan is a guess, where it is now says whether it is in the
+                // way, not the racing line it is assumed to follow: that line sweeps into the
+                // passing lane at every corner, and the passing car sat 30 to 50 m back.)
                 if (gap >= ahead) continue;
 
                 ahead = gap;
@@ -663,6 +679,15 @@ namespace CarRace.Track
                 // Under a yellow only the car in trouble may be passed. A car giving way under a
                 // blue flag is worth passing whatever the plans say: it is waiting to be passed.
                 bool retrying = blocker == _gaveUpOn && _retryIn > 0f;
+                // Held up: following the same car, close, below HeldShare of its own plan. Behind
+                // a car whose plan is a guess (a person's), that is what says it is slower, since
+                // WorthPassing compares plans, and a person driving slower than the guess kept a
+                // faster AI behind for a whole race.
+                // Measured out to HeldWithinM: a car that brakes early for every corner holds the one
+                // behind 40 to 60 m back, at its own pace, which is held up all the same.
+                bool held = blocker == _heldBy && ahead < HeldWithinM && self.SpeedMs < HeldShare * Path.PlanAt(self.Index);
+                _heldFor = blocker != _heldBy ? 0f : held ? _heldFor + dt : MathF.Max(0f, _heldFor - dt);
+                _heldBy = blocker;
                 // Stopped behind a car that is stopped too: worth passing once it has lasted
                 // StrandedSeconds. WorthPassing alone never says so, since a car is in trouble only
                 // to one still moving, so a follower that had braked to a halt behind a car
@@ -678,8 +703,10 @@ namespace CarRace.Track
                 // Stranded behind another car while still passing one it has drawn level with (a
                 // queue of stopped cars): that pass is as done as it will get, so take on this one.
                 if (_passing >= 0 && blocker != _passing && _strandedFor > StrandedSeconds) _passing = -1;
-                if (_passing < 0 && !retrying && allowed && Pit == PitState.Racing && ahead < wanted + 10f
+                bool heldUp = front.PlanIsGuess && _heldFor > HeldUpSeconds;
+                if (_passing < 0 && !retrying && allowed && Pit == PitState.Racing && (ahead < wanted + 10f || heldUp)
                     && (front.Yielding && front.YieldingTo == me || _strandedFor > StrandedSeconds
+                        || heldUp
                         || WorthPassing(track, self, front, ahead)))
                 {
                     _passingCandidate = blocker;
@@ -946,8 +973,12 @@ namespace CarRace.Track
             for (int i = 0; i < field.Length; i++)
             {
                 if (i == me || field[i].Gone) continue;
-                if (Distance(track, self.Index, field[i].Index) > 20f
-                    && Distance(track, field[i].Index, self.Index) > LookBehindM) continue;
+                float itsLead = Distance(track, self.Index, field[i].Index), itsLag = Distance(track, field[i].Index, self.Index);
+                if (itsLead > 20f && itsLag > LookBehindM) continue;
+                // Behind: only a car alongside or coming up faster. A car simply following, a
+                // little to one side, blocked that side, and the first car in a queue behind a
+                // slower one found both sides blocked by the queue it led.
+                if (itsLag <= itsLead && itsLag > AlongsideBehindM && field[i].SpeedMs <= self.SpeedMs + 2f) continue;
                 if (field[i].LateralM > self.LateralM + 1f) rightBlocked = true;
                 if (field[i].LateralM < self.LateralM - 1f) leftBlocked = true;
             }

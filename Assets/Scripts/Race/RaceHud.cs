@@ -110,7 +110,14 @@ namespace CarRace.UnityGame
                 bool worn = worst >= 0.7f;
                 bool wanted = _director.PitRequested || worn || flat;
                 RaceDirector.PitWay way = _director.PitGuide(out float metres);
-                if (wanted && way == RaceDirector.PitWay.Approach)
+                // From PredictFromM before the pit entry: at the rate the tyres have been wearing, will
+                // one puncture before you are round to it again?
+                bool predicted = way == RaceDirector.PitWay.Approach && metres <= PredictFromM
+                                 && !float.IsInfinity(_director.MetresToPuncture) && _director.PunctureBeforeNextStop(metres);
+                if (predicted && !flat)
+                    DrawBanner(false, true, $"PIT THIS LAP  ·  ENTRY IN {metres:0} m",
+                               $"At this rate a tyre punctures in about {_director.MetresToPuncture / 1000f:0.0} km, before you come round again.");
+                else if (wanted && way == RaceDirector.PitWay.Approach)
                     DrawBanner(false, true, $"PIT ENTRY IN {metres:0} m", "Move right; the way in starts at the yellow arrows. Brake to 60 km/h by the entry line.");
                 else if (wanted && way == RaceDirector.PitWay.Ramp)
                     DrawBanner(false, true, $"PIT ENTRY  ·  STEER RIGHT  ·  60 km/h IN {metres:0} m",
@@ -247,6 +254,7 @@ namespace CarRace.UnityGame
         }
 
         const float GreenSeconds = 2f;
+        const float PredictFromM = 400f;
 
         Texture2D Chequered()
         {
