@@ -311,6 +311,9 @@ namespace CarRace.UnityGame
             Section(area, ref y, "RACE SETTINGS");
             SettingRow(area.x, ref y, area.width, "LAPS", RaceSettings.Laps.ToString(),
                        RaceSettings.Laps > 1, RaceSettings.Laps < RaceSettings.MaxLaps, step => RaceSettings.Laps += step);
+            SettingRow(area.x, ref y, area.width, "AI CARS", RaceSettings.AiCars.ToString(),
+                       RaceSettings.AiCars > RaceSettings.MinAiCars, RaceSettings.AiCars < RaceSettings.MaxAiCars,
+                       step => RaceSettings.AiCars += step);
             SettingRow(area.x, ref y, area.width, "TYRE WEAR", RaceSettings.WearLabel(RaceSettings.WearChoice),
                        RaceSettings.WearChoice > 0, RaceSettings.WearChoice < RaceSettings.WearLaps.Length - 1,
                        step => RaceSettings.WearChoice += step, WearValueWidth);

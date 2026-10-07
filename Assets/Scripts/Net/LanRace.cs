@@ -415,8 +415,9 @@ namespace CarRace.UnityGame
         }
 
         /// <summary>A grid slot: two abreast, rows 10 m apart behind the line, 2.5 m either
-        /// side of the road's centre, as TrackSceneBuilder.GridSlot places the scene's cars.</summary>
-        static (Vector3, Quaternion) GridSlot(TrackPath track, int slot, float cgHeight)
+        /// side of the road's centre, as TrackSceneBuilder.GridSlot places the scene's cars. A solo
+        /// race lays out its grid with it too (RaceDirector.FillGrid).</summary>
+        public static (Vector3, Quaternion) GridSlot(TrackPath track, int slot, float cgHeight)
         {
             Vector3[] centre = track.centre;
             int n = centre.Length;

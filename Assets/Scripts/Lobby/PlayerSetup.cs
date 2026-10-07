@@ -146,6 +146,15 @@ namespace CarRace.UnityGame
             }
         }
 
+        /// <summary>The first palette colour not near any of <paramref name="taken"/>, or the first
+        /// colour if every one is.</summary>
+        public static Color FreeColour(System.Collections.Generic.List<Color> taken)
+        {
+            foreach (var (_, colour) in Colours)
+                if (!taken.Exists(c => Near(c, colour))) return colour;
+            return Colours[0].colour;
+        }
+
         static bool Near(Color a, Color b)
             => Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b) < 0.45f;
 

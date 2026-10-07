@@ -5,9 +5,9 @@ namespace CarRace.UnityGame
 {
     /// <summary>
     /// How a solo race is run, set in the lobby's PLAYERS panel and kept between sessions: the
-    /// laps, how fast the tyres wear, and whether the safety car comes out. A LAN race takes its
-    /// laps from the host's lobby instead. -laps N and -tyreWear N on the command line override
-    /// the saved choice for one session, for testing, and -safetyCarAt S brings the safety car
+    /// laps, the AI cars, how fast the tyres wear, and whether the safety car comes out. A LAN
+    /// race takes its laps from the host's lobby instead. -laps N, -aiCars N and -tyreWear N on the
+    /// command line override the saved choice for one session, for testing, and -safetyCarAt S brings the safety car
     /// out S seconds after GO. Under -benchmark it only comes out when forced, so benchmarks
     /// stay comparable.
     /// </summary>
@@ -16,7 +16,11 @@ namespace CarRace.UnityGame
         const string LapsKey = "CarRace.Race.Laps";
         const string WearKey = "CarRace.Race.TyreWear";
         const string SafetyCarKey = "CarRace.Race.SafetyCar";
+        const string AiCarsKey = "CarRace.Race.AiCars";
         public const int MaxLaps = 20;
+        /// <summary>The AI cars on offer: four at least, and the default; at most seven, so the field
+        /// fits the pit lane's eight boxes, as a LAN race's does.</summary>
+        public const int MinAiCars = 4, MaxAiCars = 7;
 
         /// <summary>
         /// The tyre wear on offer, as how many laps a set of rear tyres lasts at AI pace on any
@@ -54,6 +58,18 @@ namespace CarRace.UnityGame
                  : Mathf.Clamp(PlayerPrefs.GetInt(LapsKey, 3), 1, MaxLaps);
             set { PlayerPrefs.SetInt(LapsKey, Mathf.Clamp(value, 1, MaxLaps)); PlayerPrefs.Save(); }
         }
+
+        public static int AiCars
+        {
+            get => Override("-aiCars", out float cars) ? Mathf.Clamp((int)cars, MinAiCars, MaxAiCars)
+                 : Mathf.Clamp(PlayerPrefs.GetInt(AiCarsKey, MinAiCars), MinAiCars, MaxAiCars);
+            set { PlayerPrefs.SetInt(AiCarsKey, Mathf.Clamp(value, MinAiCars, MaxAiCars)); PlayerPrefs.Save(); }
+        }
+
+        /// <summary>The AI cars a solo race fills its grid to, or 0 to keep the scene's own three:
+        /// under -benchmark, unless -aiCars N asks, so benchmarks stay comparable.</summary>
+        public static int AiCarsForRace => Override("-aiCars", out _) || Array.IndexOf(Environment.GetCommandLineArgs(), "-benchmark") < 0
+            ? AiCars : 0;
 
         /// <summary>The chosen place in WearLaps. A choice saved when there were five rates (x10 the
         /// last) reads as SHORT.</summary>

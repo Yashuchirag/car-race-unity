@@ -300,6 +300,8 @@ namespace CarRace.UnityGame
 
             // A solo race runs to the lobby's settings; a LAN race to the host's (UseLan).
             if (!Lan) raceLaps = RaceSettings.Laps;
+            // and with the lobby's number of AI cars.
+            if (!Lan) FillGrid(RaceSettings.AiCarsForRace);
 
             // The safety car's car, copied before anything is added to the AI car it copies.
             if (!Lan && RaceSettings.SafetyCar) MakeSafetyCar();
@@ -319,7 +321,10 @@ namespace CarRace.UnityGame
             for (int i = 0; i < aiCars.Length; i++)
             {
                 CarConfig config = aiCars[i].Sim.Config;
-                float pace = aiPace.Length > 0 ? aiPace[Mathf.Min(i, aiPace.Length - 1)] : 0.8f;
+                // More cars than paces: spread from the first to the last, so no two drive alike.
+                float pace = aiPace.Length == 0 ? 0.8f
+                           : aiCars.Length <= aiPace.Length ? aiPace[i]
+                           : Mathf.Lerp(aiPace[0], aiPace[aiPace.Length - 1], i / (float)(aiCars.Length - 1));
                 var driver = new RaceDriver($"AI {i + 1}", _track, config, PlanningLimits(config), pace);
 
                 // Gridded behind the line, as in RaceRun.PlaceOnGrid: lap -1, so crossing the
@@ -816,6 +821,37 @@ namespace CarRace.UnityGame
 
         /// <summary>The blue flag for an entry, none under the safety car: nobody is let by in the queue.</summary>
         int BlueFor(int entry) => _safety != null && _safety.Out ? -1 : _flags.BlueFor[entry];
+
+        /// <summary>
+        /// A solo race's grid with <paramref name="count"/> AI cars: copies of the first, made
+        /// before anything is added to it, each in a body design and a colour of its own, the
+        /// way LanRace fills a LAN grid. The AI take the front slots and you the one behind
+        /// them, as TrackSceneBuilder lays out the scene's own three.
+        /// </summary>
+        void FillGrid(int count)
+        {
+            if (aiCars.Length == 0 || count <= aiCars.Length) return;
+            var cars = new System.Collections.Generic.List<CarController>(aiCars);
+            var taken = new System.Collections.Generic.List<Color> { PlayerSetup.BodyColour(player.transform.Find("Body")) };
+            foreach (CarController car in aiCars) taken.Add(PlayerSetup.BodyColour(car.transform.Find("Body")));
+            for (int k = cars.Count; k < count; k++)
+            {
+                CarController copy = Instantiate(aiCars[0].gameObject).GetComponent<CarController>();
+                copy.name = $"AI {k + 1}";
+                CarDesigns.Apply(copy.transform, (k + 1) % Mathf.Max(CarDesigns.Count, 1));
+                Color colour = PlayerSetup.FreeColour(taken);
+                PlayerSetup.Paint(copy.transform.Find("Body"), colour);
+                taken.Add(colour);
+                cars.Add(copy);
+            }
+            aiCars = cars.ToArray();
+            for (int slot = 0; slot <= count; slot++)
+            {
+                CarController car = slot < count ? aiCars[slot] : player;
+                var (position, rotation) = LanRace.GridSlot(track, slot, car.Sim.Config.CgHeight);
+                car.PlaceOnGrid(position, rotation);
+            }
+        }
 
         /// <summary>
         /// The safety car's car: a copy of the first AI car in the Supercar body, painted silver,
