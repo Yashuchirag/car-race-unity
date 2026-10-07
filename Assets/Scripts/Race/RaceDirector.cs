@@ -70,6 +70,7 @@ namespace CarRace.UnityGame
         float _sinceReaction;
         bool _started;
         float _countdown = CountdownSeconds;
+        CircuitIntro _intro;   // the circuit from the air before a solo race's countdown
         int _beeped = int.MaxValue;
         readonly GameAudio.HoverTracker _hover = new GameAudio.HoverTracker();
         float _raceTime;
@@ -485,6 +486,13 @@ namespace CarRace.UnityGame
                 };
             }
             gameObject.AddComponent<RaceHud>().Show(this, _playerEntry);
+
+            // A solo race opens on the circuit from the air; the countdown waits for it.
+            if (!Lan && CircuitIntro.Wanted())
+            {
+                _intro = gameObject.AddComponent<CircuitIntro>();
+                _intro.Play(track, raceLaps);
+            }
         }
 
         /// <summary>The same limits the harness plans with (LapRun.PlanningLimits), from the
@@ -576,6 +584,8 @@ namespace CarRace.UnityGame
                     if (_waiting) return;
                     _countdown = left;
                 }
+
+                if (_intro != null && _intro.Playing) return;
 
                 // A beep as each number shows, a higher one for GO.
                 int showing = Mathf.CeilToInt(_countdown);

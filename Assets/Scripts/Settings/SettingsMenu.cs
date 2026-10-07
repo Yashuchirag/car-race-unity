@@ -32,7 +32,12 @@ namespace CarRace.UnityGame
                                      && SceneUtility.GetBuildIndexByScenePath($"Assets/Scenes/{LobbyScene}.unity") >= 0;
 
         /// <summary>The same circuit from the grid, with the same car and settings.</summary>
-        public static void RestartRace() => SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+        public static void RestartRace()
+        {
+            // The same race again goes straight to the countdown, without the circuit from the air.
+            if (!LanSession.Active) CircuitIntro.SkipOnce = true;
+            SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+        }
 
         /// <summary>Leaves the race for the lobby, to pick another circuit or colour.</summary>
         public static void MainMenu() => SceneManager.LoadScene(LobbyScene);

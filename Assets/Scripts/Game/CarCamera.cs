@@ -75,6 +75,15 @@ namespace CarRace.UnityGame
             _yaw = YawOf(target.forward);
         }
 
+        /// <summary>Straight to its place behind the car, without easing there: after another
+        /// camera shot (CircuitIntro), while it was off and the car may have moved.</summary>
+        public void Snap()
+        {
+            if (target == null) return;
+            _rigPosition = target.TransformPoint(chaseOffset);
+            _yaw = YawOf(target.forward);
+        }
+
         void Update()
         {
             if (Input.GetKeyDown(cycleKey) || Input.GetKeyDown(cycleButton))
