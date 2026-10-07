@@ -93,6 +93,7 @@ namespace CarRace.UnityGame
             }
             if (_menuHidden)
             {
+                if (_bare) return;
                 var show = new Rect((Screen.width - Hud.Px(260f)) * 0.5f, Screen.height - Hud.Px(80f), Hud.Px(260f), Hud.Px(44f));
                 Block(show);
                 if (Button(show, "SHOW MENU  ·  H", true, back: true)) _menuHidden = false;

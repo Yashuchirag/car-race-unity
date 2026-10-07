@@ -16,8 +16,20 @@ namespace CarRace.UnityGame
         public TyreSynth Tyres;
         public float EngineLevel = 1f, TyreLevel = 1f;
 
+        /// <summary>Set by the trailer, which renders slower than real time and so takes each
+        /// voice's samples itself, in step with its frames (Next); the speakers stay silent.</summary>
+        public static bool Offline;
+
+        /// <summary>The voice's next sample, before Unity places it in the world.</summary>
+        public float Next() => Engine == null || Tyres == null ? 0f : Engine.Next() * EngineLevel + Tyres.Next() * TyreLevel;
+
         void OnAudioFilterRead(float[] data, int channels)
         {
+            if (Offline)
+            {
+                System.Array.Clear(data, 0, data.Length);
+                return;
+            }
             EngineSynth engine = Engine;
             TyreSynth tyres = Tyres;
             if (engine == null || tyres == null) return;

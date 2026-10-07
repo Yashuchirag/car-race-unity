@@ -86,6 +86,17 @@ namespace CarRace.UnityGame
             _yaw = _shownYaw + Mathf.DeltaAngle(_shownYaw, _yaw);
         }
 
+        /// <summary>Puts the camera at once at this yaw, pitch and distance, holding it there
+        /// rather than drifting: the trailer's scripted moves, called every frame.</summary>
+        public void Hold(float yaw, float pitch, float distance)
+        {
+            _yaw = _shownYaw = yaw;
+            _pitch = _shownPitch = pitch;
+            _distance = _shownDistance = distance;
+            _idle = 0f;
+            Place();
+        }
+
         void Update()
         {
             float dt = Time.unscaledDeltaTime;
