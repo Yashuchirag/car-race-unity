@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.IO;
 using System.Threading.Tasks;
 using UnityEngine;
+using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using UnityEngine.SceneManagement;
 
 namespace CarRace.UnityGame
@@ -323,6 +325,11 @@ namespace CarRace.UnityGame
                 case "side":
                 {
                     camera.fieldOfView = 50f;
+                    // Alongside the car only the wheels move fast on screen: blurring them smears
+                    // the spokes into a swirl, and blurring the camera's motion softens the car.
+                    foreach (var volume in FindObjectsByType<Volume>(FindObjectsSortMode.None))
+                        if (volume.profile != null && volume.profile.TryGet(out MotionBlur blur))
+                            blur.active = false;
                     yield return Until(15f);
                     Transform car = director.Player.transform;
                     Vector3 Rig() => car.position + Flat(car.right) * 4.6f + Flat(car.forward) * 3.4f + Vector3.up * 0.8f;
