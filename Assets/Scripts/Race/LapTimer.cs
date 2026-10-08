@@ -38,6 +38,16 @@ namespace CarRace.UnityGame
         float[] _trace, _bestTrace;
         float _bestTraceLap = float.MaxValue;
         readonly float[] _sectorDoneAt = { -10f, -10f, -10f };
+
+        // The lap just finished, by sector, with each one's colour and gap to the best as they
+        // were at the line: shown in full for LastLapHoldSeconds, then dimmed until the new
+        // lap's sector replaces it, as broadcast timing does. Without it the third sector was
+        // never seen, the new lap clearing the blocks the moment it was set.
+        readonly float[] _lastSplits = new float[3], _lastGaps = new float[3];
+        readonly Color[] _lastColours = new Color[3];
+        bool _haveLastSectors;
+        float _lapEndedAt = -100f;
+        const float LastLapHoldSeconds = 5f;
         float _bannerUntil = -1f;
         string _banner = "";
 
@@ -130,6 +140,14 @@ namespace CarRace.UnityGame
             {
                 _splits[2] = lap - _splits[0] - _splits[1];
                 _sectorDoneAt[2] = _clock;
+                for (int sct = 0; sct < 3; sct++)
+                {
+                    _lastSplits[sct] = _splits[sct];
+                    _lastColours[sct] = SectorColour(sct);
+                    _lastGaps[sct] = _bestSectors[sct] == float.MaxValue ? float.NaN : _splits[sct] - _bestSectors[sct];
+                }
+                _haveLastSectors = true;
+                _lapEndedAt = _clock;
                 if (OffTrack) _held = (lap, (float[])_splits.Clone(), (float[])_trace.Clone(), _offencesAtLapStart);
                 else CompleteLap(lap, _splits, _trace, LapInvalid);
                 System.Array.Fill(_trace, float.NaN);
@@ -270,25 +288,34 @@ namespace CarRace.UnityGame
             {
                 var block = new Rect(x + pad + sct * (blockWidth + gap), row, blockWidth, blockHeight);
                 bool done = sct < _nextGate;
-                Color colour = done ? SectorColour(sct) : Block;
-                float pulse = done ? Mathf.Clamp01(1f - (_clock - _sectorDoneAt[sct]) / PulseSeconds) : 0f;
+                // Not yet driven on this lap: the last lap's, in full just after the line, then dimmed.
+                bool last = !done && _haveLastSectors;
+                bool fresh = last && _clock - _lapEndedAt < LastLapHoldSeconds;
+                float split = done ? _splits[sct] : _lastSplits[sct];
+                float gapToBest = done ? (_bestSectors[sct] != float.MaxValue ? _splits[sct] - _bestSectors[sct] : float.NaN) : _lastGaps[sct];
+                Color colour = done ? SectorColour(sct) : last ? _lastColours[sct] : Block;
+                bool lit = done || fresh;
+                float pulse = done || fresh && sct == 2 ? Mathf.Clamp01(1f - (_clock - _sectorDoneAt[sct]) / PulseSeconds) : 0f;
                 if (pulse > 0f)
                 {
                     float grow = Hud.Px(4f) * pulse;
                     Hud.Rounded(new Rect(block.x - grow, block.y - grow, block.width + 2f * grow, block.height + 2f * grow),
                             new Color(1f, 1f, 1f, 0.7f * pulse));
                 }
-                Hud.Rounded(block, done ? new Color(colour.r, colour.g, colour.b, 0.9f) : Block);
-                Color text = done && colour == Yellow ? new Color(0.1f, 0.08f, 0.02f) : Color.white;
-                _sectorLabel.normal.textColor = done ? text : Muted;
+                Hud.Rounded(block, Block);
+                if (lit) Hud.Rounded(block, new Color(colour.r, colour.g, colour.b, 0.9f));
+                else if (last) Hud.Rounded(block, new Color(colour.r, colour.g, colour.b, 0.22f));
+                Color text = lit && colour == Yellow ? new Color(0.1f, 0.08f, 0.02f) : lit ? Color.white : Muted;
+                _sectorLabel.normal.textColor = lit ? text : Muted;
                 _sectorTime.normal.textColor = text;
                 _sectorDelta.normal.textColor = text;
-                GUI.Label(new Rect(block.x, block.y + Hud.Px(4f), block.width, Hud.Px(16f)), $"SECTOR {sct + 1}", _sectorLabel);
+                GUI.Label(new Rect(block.x, block.y + Hud.Px(4f), block.width, Hud.Px(16f)),
+                          last && !fresh ? $"S{sct + 1}  LAST LAP" : $"SECTOR {sct + 1}", _sectorLabel);
                 GUI.Label(new Rect(block.x, block.y + Hud.Px(20f), block.width, Hud.Px(24f)),
-                          done ? _splits[sct].ToString("0.000") : "-", _sectorTime);
-                if (done && _bestSectors[sct] != float.MaxValue)
+                          done || last ? split.ToString("0.000") : "-", _sectorTime);
+                if ((done || last) && !float.IsNaN(gapToBest))
                     GUI.Label(new Rect(block.x, block.y + Hud.Px(43f), block.width, Hud.Px(16f)),
-                              (_splits[sct] - _bestSectors[sct]).ToString("+0.000;-0.000"), _sectorDelta);
+                              gapToBest.ToString("+0.000;-0.000"), _sectorDelta);
             }
 
             if (field > 0) Gaps(control, x, pad, width, row + blockHeight + Hud.Px(12f));

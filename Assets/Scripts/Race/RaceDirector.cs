@@ -25,7 +25,7 @@ namespace CarRace.UnityGame
     /// if it is crawling off the road or pointing the wrong way. Each AI is told the grip under
     /// its wheels, so it drives the grass at a speed the grass will carry.
     /// </summary>
-    public sealed class RaceDirector : MonoBehaviour
+    public sealed partial class RaceDirector : MonoBehaviour
     {
         [SerializeField] TrackPath track;
         [SerializeField] CarController player;
@@ -81,7 +81,7 @@ namespace CarRace.UnityGame
         int _playerEntry;
         int[] _aiEntry;
         bool[] _left;
-        GUIStyle _style, _bigStyle, _tableStyle, _hintStyle, _buttonStyle;
+        GUIStyle _style, _bigStyle, _hintStyle;
 
         // A LAN race (LanRace): the other players' cars, and on a client the host's AI, all
         // moved from the network; the start held until the host's GO. Positions and results
@@ -1242,15 +1242,9 @@ namespace CarRace.UnityGame
                 normal = { textColor = Color.white }
             };
             _bigStyle ??= new GUIStyle(_style);
-            _tableStyle ??= new GUIStyle(GUI.skin.label)
-            {
-                font = Font.CreateDynamicFontFromOSFont("Consolas", 18),
-                normal = { textColor = Color.white }
-            };
 
             _style.fontSize = Hud.Font(30);
             _bigStyle.fontSize = Hud.Font(120);
-            _tableStyle.fontSize = Hud.Font(18);
 
             RaceControl.Entry me = PlayerEntry;
             int lap = Mathf.Clamp(me.LapsComplete + 1, 1, raceLaps);
@@ -1279,79 +1273,6 @@ namespace CarRace.UnityGame
             }
 
             if (me.Finished || me.Disqualified) Results();
-        }
-
-        /// <summary>The classification, as the harness prints it: finishers in the order they
-        /// took the flag, then everyone still running by distance.</summary>
-        void Results()
-        {
-            RaceControl.Entry[] order = _control.Classification();
-            float winner = order[0].Finished ? order[0].ResultS : 0f;
-            float fastest = float.MaxValue;
-            foreach (RaceControl.Entry e in order) fastest = Mathf.Min(fastest, e.BestLapS);
-
-            // In a LAN race people's names are longer than "AI 1", and touches are counted
-            // only for the cars this machine drives, so that column is left out.
-            var text = new System.Text.StringBuilder();
-            int nameWidth = Lan ? 12 : 8;
-            bool pits = TyreWearRate > 0f;
-            text.AppendLine($"{"Pos",-4}{"Driver".PadRight(nameWidth)}{"Grid",5}{"+/-",5}{"Best lap",11}{"Race time",11}{"Gap",10}{"Pen",6}{(pits ? $"{"Pits",5}" : "")}{(Lan ? "" : $"{"Hits",6}")}");
-            text.AppendLine(new string('-', (Lan ? 64 : 66) + (pits ? 5 : 0)));
-            foreach (RaceControl.Entry e in order)
-            {
-                int gained = e.Grid - e.Position;
-                bool left = HasLeft(System.Array.IndexOf(_control.Entries, e));
-                string name = e.Name.Length > nameWidth - 1 ? e.Name.Substring(0, nameWidth - 1) : e.Name;
-                string best = e.BestLapS < float.MaxValue ? Format(e.BestLapS) + (e.BestLapS == fastest ? "*" : " ") : "-";
-                // Race time with penalties in it, as the order is; the Pen column says how much.
-                string time = e.Disqualified ? "DSQ" : e.Finished ? Format(e.ResultS) : left ? "left" : $"lap {Mathf.Clamp(e.LapsComplete + 1, 1, raceLaps)}";
-                string gap = e.Disqualified ? "-" : !e.Finished ? (left ? "-" : "running") : e.Position == 1 ? "-" : $"+{e.ResultS - winner:0.000}";
-                string pen = e.PenaltyS > 0f ? $"+{e.PenaltyS:0}s" : "-";
-                string position = e.Disqualified ? "DSQ" : e.Position.ToString();
-                text.AppendLine($"{position,-4}{name.PadRight(nameWidth)}{e.Grid,5}{(gained == 0 || e.Disqualified ? "0" : gained.ToString("+0;-0")),5}{best,11}{time,11}{gap,10}{pen,6}{(pits ? $"{e.PitStops,5}" : "")}{(Lan ? "" : $"{e.Contacts,6}")}");
-            }
-            text.AppendLine();
-            text.Append("* fastest lap. Penalties are in the race time.");
-
-            float buttons = Hud.Px(64f);
-            float width = Hud.Px(750f), height = Hud.Px(30f + 26f * (order.Length + 5)) + buttons;
-            var panel = new Rect(Screen.width * 0.5f - width * 0.5f, Screen.height * 0.5f - height * 0.5f, width, height);
-            GUI.Box(panel, GUIContent.none);
-            GUI.Box(panel, GUIContent.none);   // twice: one box is too faint to read a table over
-            GUI.Label(new Rect(panel.x, panel.y + Hud.Px(6f), width, Hud.Px(34f)), "RESULTS", _style);
-            GUI.Label(new Rect(panel.x + Hud.Px(20f), panel.y + Hud.Px(46f), width - Hud.Px(40f), height - Hud.Px(50f) - buttons),
-                      text.ToString(), _tableStyle);
-
-            // Not while paused: the pause menu is over the table then.
-            if (Time.timeScale <= 0f) return;
-            _buttonStyle ??= new GUIStyle(GUI.skin.button);
-            _buttonStyle.fontSize = Hud.Font(18);
-            float half = (width - Hud.Px(52f)) * 0.5f, top = panel.yMax - buttons + Hud.Px(4f);
-            _hover.Begin();
-            var again = new Rect(panel.x + Hud.Px(20f), top, half, Hud.Px(46f));
-            var menu = new Rect(panel.x + Hud.Px(32f) + half, top, half, Hud.Px(46f));
-            // In a LAN race the host takes everyone back to the lobby together to pick the next
-            // race; the others wait for that. Main menu leaves the group.
-            bool lanHost = Lan && LanSession.Active && LanSession.Current.Host != null;
-            if (!Lan || lanHost) _hover.Watch(again);
-            if (SettingsMenu.InRace) _hover.Watch(menu);
-            if (!Lan && GUI.Button(again, "Race again (Enter)", _buttonStyle))
-            {
-                GameAudio.Confirm();
-                SettingsMenu.RestartRace();
-            }
-            if (lanHost && GUI.Button(again, "Race again, together (Enter)", _buttonStyle))
-            {
-                GameAudio.Confirm();
-                LanSession.Current.ReturnToLobby();
-            }
-            if (Lan && !lanHost)
-                GUI.Label(again, "The host picks the next race", _hintStyle);
-            if (SettingsMenu.InRace && GUI.Button(menu, Lan ? "Main menu (leave the group)" : "Main menu", _buttonStyle))
-            {
-                GameAudio.Back();
-                SettingsMenu.MainMenu();
-            }
         }
 
         static string Format(float seconds)

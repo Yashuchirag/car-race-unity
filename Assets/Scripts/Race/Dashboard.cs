@@ -17,7 +17,9 @@ namespace CarRace.UnityGame
     public sealed class Dashboard : MonoBehaviour
     {
         const float DiameterPx = 210f;          // at 1080p, see Hud
-        const float MarginPx = 12f;
+        const float MarginPx = 12f;            // between the dials and the tyres
+        const float BottomPx = 40f;            // clear of the screen's bottom edge
+        const float TyreWidthPx = 34f, TyreHeightPx = 46f, TyreGapPx = 8f;
         const float Sweep = 270f;               // degrees of dial, from 135 left of straight up
         const float MaxRpm = 8000f;
         const float RedlineRpm = 7000f;
@@ -55,7 +57,7 @@ namespace CarRace.UnityGame
             Hud.Rounded(area, new Color(0.05f, 0.06f, 0.1f, 0.75f));
             _small.alignment = TextAnchor.MiddleCenter;
             GUI.Label(new Rect(area.x, area.y + Hud.Px(4f), area.width, Hud.Px(18f)), "TYRES", _small);
-            float w = Hud.Px(34f), h = Hud.Px(50f), gap = Hud.Px(10f);
+            float w = Hud.Px(TyreWidthPx), h = Hud.Px(TyreHeightPx), gap = Hud.Px(TyreGapPx);
             float left = area.center.x - gap * 0.5f - w, top = area.y + Hud.Px(26f);
             var wheels = _car.Sim.Wheels;
             for (int i = 0; i < 4; i++)
@@ -103,13 +105,20 @@ namespace CarRace.UnityGame
             var drivetrain = _car.Sim.Drivetrain;
             float limit = _car.Sim.Config.RevLimitRpm;
             float margin = Hud.Px(MarginPx);
-            var speedo = new Rect(Screen.width - margin - size, Screen.height - margin - size, size, size);
+            var speedo = new Rect(Screen.width - margin - size, Screen.height - Hud.Px(BottomPx) - size, size, size);
             var tacho = new Rect(speedo.x - margin - size, speedo.y, size, size);
 
             // Needles first, figures over them: drawn the other way round the needle and its
             // hub hid the gear.
             // Rev counter: gear below the centre, red near the limit.
-            if (_car.Sim.TyreWearRate > 0f) Tyres(new Rect(tacho.x - margin - Hud.Px(96f), tacho.yMax - Hud.Px(150f), Hud.Px(96f), Hud.Px(150f)));
+            // The tyres beside the rev counter, level with its middle, the panel sized to hold
+            // its label and both axles: anchored to the dial's bottom edge before, the rear
+            // tyres sat at the screen's edge and were cut off wherever the bottom was hidden.
+            if (_car.Sim.TyreWearRate > 0f)
+            {
+                float panelHeight = Hud.Px(26f + 2f * TyreHeightPx + TyreGapPx + 14f), panelWidth = Hud.Px(96f);
+                Tyres(new Rect(tacho.x - margin - panelWidth, tacho.center.y - panelHeight * 0.5f, panelWidth, panelHeight));
+            }
             GUI.DrawTexture(tacho, _tachometer);
             Figures(tacho, MaxRpm, 1000f, v => (v / 1000f).ToString("0"));
             Needle(tacho, drivetrain.EngineRpm / MaxRpm);
