@@ -148,7 +148,7 @@ namespace CarRace.Vehicle
             for (int i = 0; i < 4; i++) UpdateSuspension(Wheels[i], body, ground, dt);
             ApplyAntiRollBars();
 
-            Drivetrain.Update(Wheels, input, dt, AutomaticGearbox);
+            Drivetrain.Update(Wheels, input, dt, AutomaticGearbox, Vector3.Dot(body.Velocity, body.Forward));
             AssignBrakeTorques(input);
 
             for (int i = 0; i < 4; i++) UpdateTyre(Wheels[i], body, ref wrench, dt);

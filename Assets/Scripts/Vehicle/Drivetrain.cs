@@ -79,8 +79,11 @@ namespace CarRace.Vehicle
         /// Work out engine speed from the driven wheels, read the torque curve, and
         /// hand each driven wheel its share. Returns engine torque at the crank.
         /// </summary>
-        public float Update(Wheel[] wheels, in VehicleInputs input, float dt, bool autoShift)
+        /// <paramref name="roadSpeedMs"/> is the car's speed along its heading, which the
+        /// automatic gearbox shifts on (AutoShift); NaN shifts on the driven wheels alone.
+        public float Update(Wheel[] wheels, in VehicleInputs input, float dt, bool autoShift, float roadSpeedMs = float.NaN)
         {
+            _roadSpeedMs = roadSpeedMs;
             if (_shiftTimer > 0f) _shiftTimer -= dt;
 
             float ratio = TotalRatio;
@@ -185,11 +188,30 @@ namespace CarRace.Vehicle
         }
 
         const float DownshiftShare = 0.8f;
+        /// <summary>Up only once the road speed alone would turn the engine this fast in the
+        /// gear it is in: above DownshiftShare, so the gear above never shifts straight back.</summary>
+        const float UpshiftRoadShare = 0.85f;
+        float _roadSpeedMs = float.NaN;
+
+        /// <summary>The engine speed the car's speed over the road would give in this gear, with
+        /// no wheelspin; the clutch side's own speed when the road speed is not known.</summary>
+        float RoadRpm(float engineRpm)
+        {
+            if (float.IsNaN(_roadSpeedMs)) return engineRpm;
+            float radius = _cfg.Drive == DriveLayout.FrontWheelDrive ? _cfg.TyreFront.Radius : _cfg.TyreRear.Radius;
+            return MathF.Max(0f, _roadSpeedMs) / MathF.Max(radius, 0.1f) * TotalRatio * Physics.RadPerSecToRpm;
+        }
 
         void AutoShift(in VehicleInputs input)
         {
             if (ShiftInProgress || Gear <= 0) return;
-            if (EngineRpm >= _cfg.RevLimitRpm * 0.97f && Gear < _cfg.GearRatios.Length)
+            // On the road's speed, not the driven wheels': with traction control off, flooring
+            // it spun the wheels to the limit in first at walking pace; second, gripping, then
+            // read far too slow for itself and went back down, over and over, and the car never
+            // got past second. Wheelspin now sits on the limiter in first, as in a real car.
+            float roadRpm = RoadRpm(EngineRpm);
+            if (EngineRpm >= _cfg.RevLimitRpm * 0.97f && roadRpm >= _cfg.RevLimitRpm * UpshiftRoadShare
+                && Gear < _cfg.GearRatios.Length)
             {
                 Gear++;
                 _shiftTimer = _cfg.ShiftTimeSeconds;
@@ -199,7 +221,7 @@ namespace CarRace.Vehicle
             // braked from 200 km/h left the corner in fifth at 1,300 rpm with an eighth of its
             // power: the headless AI lost 12 s a lap at Monza to it, all at full throttle.
             // The gap to the 97% upshift point is what stops it hunting between two gears.
-            else if (Gear > 1 && EngineRpm * _cfg.GearRatios[Gear - 2] / _cfg.GearRatios[Gear - 1]
+            else if (Gear > 1 && roadRpm * _cfg.GearRatios[Gear - 2] / _cfg.GearRatios[Gear - 1]
                                  <= _cfg.RevLimitRpm * DownshiftShare)
             {
                 Gear--;
