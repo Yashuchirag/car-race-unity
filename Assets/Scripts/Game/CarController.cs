@@ -1,5 +1,6 @@
 using System;
 using UnityEngine;
+using CarRace.Track;
 using CarRace.Vehicle;
 using Vec3 = System.Numerics.Vector3;
 
@@ -40,6 +41,16 @@ namespace CarRace.UnityGame
                  "control only watches forward wheelspin, so a full key spins the rear wheels.")]
         [SerializeField, Range(0.1f, 1f)] float reverseThrottle = 0.25f;
 
+        [Tooltip("The flying car's flight assist: it levels the car in the air, rolls it upright, " +
+                 "turns it with the steering and lands it wheels down. Off, A and D roll it in the " +
+                 "air and W and S pitch it, on the attitude thrusters directly. Does nothing on a car " +
+                 "without thrusters.")]
+        [SerializeField] bool flightAssist = true;
+
+        [Tooltip("Built round its own body, the Aether's, which the lobby's designs do not fit: the " +
+                 "player's chosen design is not put on it, only their colour.")]
+        [SerializeField] bool ownBody;
+
         [Tooltip("Rate the vehicle model runs at. Below about 300 the tyre model goes unstable, " +
                  "which reads as a car that will not settle. Substepped inside each physics step.")]
         [SerializeField, Range(200, 1000)] int modelHz = 500;
@@ -72,8 +83,15 @@ namespace CarRace.UnityGame
         /// reads its throttle.</summary>
         public VehicleInputs LastInputs { get; private set; }
 
+        public bool FlightAssist => flightAssist;
+        public bool OwnBody => ownBody;
+
+        /// <summary>The road sample the car is at on an authored 3D layout, -1 elsewhere.</summary>
+        public int RoadIndex => _road != null ? _road.Index : -1;
+
         Rigidbody _body;
         UnityGround _ground;
+        RoadGround _road;
         CarConfig _config;
         readonly float[] _spinDegrees = new float[4];
         Vector3 _spawnPosition;
@@ -146,7 +164,8 @@ namespace CarRace.UnityGame
         /// </summary>
         void ConfigureBody()
         {
-            _body.mass = _config.Mass;
+            // With a full tank: a flying car's mass falls as it uses air, and FixedUpdate follows it.
+            _body.mass = Sim.CurrentMass;
             _body.centerOfMass = Vector3.zero;
             _body.inertiaTensor = Bridge.ToUnity(_config.Inertia);
             _body.inertiaTensorRotation = Quaternion.identity;
@@ -154,6 +173,17 @@ namespace CarRace.UnityGame
             _body.interpolation = RigidbodyInterpolation.Interpolate;
             _body.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
             _body.maxAngularVelocity = 20f;
+        }
+
+        /// <summary>
+        /// Puts the wheels on an authored 3D layout's road (PLAN_IMAGINARY_CIRCUIT.md), as the
+        /// harness's car stands on it: a smooth surface that can be a wall or a ceiling, and the
+        /// scene's colliders only where it has no road. The scene calls it with its track.
+        /// </summary>
+        public void UseRoad(TrackData road)
+        {
+            _road = new RoadGround(road, _ground);
+            _road.Find(Bridge.ToSim(transform.position));
         }
 
         // Profiler markers, for the development build's benchmark: what each physics step costs.
@@ -166,6 +196,7 @@ namespace CarRace.UnityGame
             Sim.AntiLockBrakes = antiLockBrakes;
             Sim.TractionControl = tractionControl;
             Sim.EngineDragControl = engineDragControl;
+            Sim.FlightAssist = flightAssist;
 
             if (transform.position.y < fallLimitY) Recover();
 
@@ -178,6 +209,7 @@ namespace CarRace.UnityGame
             {
                 if (driver.RespawnRequested) Recover();
                 if (driver.RestartRequested) Respawn();
+                if (driver.AssistToggleRequested) flightAssist = !flightAssist;
                 if (!automaticGearbox)
                 {
                     if (driver.ShiftUpRequested) Sim.Drivetrain.Shift(1);
@@ -202,12 +234,14 @@ namespace CarRace.UnityGame
             // do need the rate. Holding the chassis pose for one physics step is why the
             // Fixed Timestep warning above matters.
             BodyState body = Bridge.ReadBody(_body);
+            _road?.Follow(body.Position);
+            IGround ground = _road != null ? _road : _ground;
 
             Vec3 force = Vec3.Zero;
             Vec3 torque = Vec3.Zero;
             for (int i = 0; i < substeps; i++)
             {
-                Wrench w = Sim.Step(body, inputs, _ground, subDt);
+                Wrench w = Sim.Step(body, inputs, ground, subDt);
                 force += w.Force;
                 torque += w.Torque;
             }
@@ -220,6 +254,7 @@ namespace CarRace.UnityGame
             // torque about it, so AddForce and AddTorque are exactly equivalent to applying
             // each wheel force at its contact patch, and cheaper.
             _body.AddTorque(Bridge.ToUnity(torque / substeps), ForceMode.Force);
+            if (_config.HasThrusters) _body.mass = Sim.CurrentMass;
 
             TrackWheelSpin(dt);
         }
@@ -367,6 +402,8 @@ namespace CarRace.UnityGame
             _body.rotation = rotation;
             transform.SetPositionAndRotation(position, rotation);
             Sim.Reset();
+            _road?.Find(Bridge.ToSim(position));
+            if (_config.HasThrusters) _body.mass = Sim.CurrentMass;
             for (int i = 0; i < 4; i++) _spinDegrees[i] = 0f;
         }
     }

@@ -70,18 +70,34 @@ namespace CarRace.UnityGame
         // counter-steer fought the turn. Both come in between these forward speeds.
         const float SlipAssistFromMs = 4f, SlipAssistFullMs = 10f;
 
+        [Header("Flying car, for the Aether; nothing on a car without fan or thrusters")]
+        [Tooltip("Rear thrusters, while held.")]
+        [SerializeField] KeyCode boostKey = KeyCode.LeftShift;
+        [Tooltip("Lift thrusters, while held: the car climbs, and comes down when let go.")]
+        [SerializeField] KeyCode liftKey = KeyCode.F;
+        [Tooltip("The underbody fan, on or off. C, which the plan gave it, cycles the camera.")]
+        [SerializeField] KeyCode fanKey = KeyCode.V;
+        [Tooltip("The flight assist, on or off.")]
+        [SerializeField] KeyCode assistKey = KeyCode.T;
+
         [Header("Gamepad buttons, XInput numbering")]
         [SerializeField] KeyCode handbrakeButton = KeyCode.JoystickButton0;   // A
         [SerializeField] KeyCode shiftUpButton = KeyCode.JoystickButton5;     // RB
         [SerializeField] KeyCode shiftDownButton = KeyCode.JoystickButton4;   // LB
         [SerializeField] KeyCode respawnButton = KeyCode.JoystickButton6;     // View
         [SerializeField] KeyCode restartButton = KeyCode.JoystickButton7;     // Menu
+        [SerializeField] KeyCode boostButton = KeyCode.JoystickButton1;       // B
+        [SerializeField] KeyCode liftButton = KeyCode.JoystickButton2;        // X
 
         /// <summary>Set the frame the key went down, cleared when the car acts on it.</summary>
         public bool ShiftUpRequested { get; private set; }
         public bool ShiftDownRequested { get; private set; }
         public bool RespawnRequested { get; private set; }
         public bool RestartRequested { get; private set; }
+        public bool AssistToggleRequested { get; private set; }
+
+        /// <summary>The fan's setting, which the fan key turns on and off.</summary>
+        public bool FanOn { get; private set; } = true;
 
         float _steer, _request, _sideslipDegrees, _slipWeight;
 
@@ -195,6 +211,8 @@ namespace CarRace.UnityGame
             if (Input.GetKeyDown(shiftDownKey) || Input.GetKeyDown(shiftDownButton)) ShiftDownRequested = true;
             if (Input.GetKeyDown(respawnKey) || Input.GetKeyDown(respawnButton)) RespawnRequested = true;
             if (Input.GetKeyDown(restartKey) || Input.GetKeyDown(restartButton)) RestartRequested = true;
+            if (Input.GetKeyDown(assistKey)) AssistToggleRequested = true;
+            if (Input.GetKeyDown(fanKey)) FanOn = !FanOn;
         }
 
         public void ConsumeRequests()
@@ -203,6 +221,7 @@ namespace CarRace.UnityGame
             ShiftDownRequested = false;
             RespawnRequested = false;
             RestartRequested = false;
+            AssistToggleRequested = false;
         }
 
         public VehicleInputs Read()
@@ -228,6 +247,13 @@ namespace CarRace.UnityGame
                 Brake = brake,
                 Handbrake = Input.GetKey(handbrakeKey) || Input.GetKey(handbrakeButton) ? 1f : 0f,
                 Clutch = false,
+                Fan = FanOn ? 1f : 0f,
+                Boost = Input.GetKey(boostKey) || Input.GetKey(boostButton) ? 1f : 0f,
+                Lift = Input.GetKey(liftKey) || Input.GetKey(liftButton) ? 1f : 0f,
+                // The model reads these only with the flight assist off, and only in the air, where
+                // the wheels have nothing to do: back on the stick lifts the nose, as in an aircraft.
+                AirPitch = -forward,
+                AirRoll = RawSteer(),
             };
         }
     }

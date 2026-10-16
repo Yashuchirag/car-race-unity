@@ -79,6 +79,7 @@ namespace CarRace.Vehicle
         public Vector3 ContactPoint;
         public Vector3 ContactNormal;
         public float SurfaceFriction = 1f;
+        public float Rise;                // m the body stands above its static ride height here, the skirt's gap
 
         // --- rotation ---
         public float SteerAngle;          // rad, positive steers right

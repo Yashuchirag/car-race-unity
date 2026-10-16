@@ -97,9 +97,10 @@ namespace CarRace.UnityGame.EditorTools
                 throw new System.InvalidOperationException("Ground material is not saved as an asset.");
         }
 
-        internal static GameObject PlaceCar(int carLayer, CarDefinition definition, Vector3 position, Quaternion rotation)
+        internal static GameObject PlaceCar(int carLayer, CarDefinition definition, Vector3 position, Quaternion rotation,
+                                            int design = CarModel.GT)
         {
-            GameObject car = BuildCar(carLayer, definition);
+            GameObject car = BuildCar(carLayer, definition, design: design);
             car.transform.SetPositionAndRotation(position, rotation);
 
             var hud = car.AddComponent<DriveHud>();

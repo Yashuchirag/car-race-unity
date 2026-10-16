@@ -28,7 +28,7 @@ namespace CarRace.UnityGame.EditorTools
     public static class TrackSceneBuilder
     {
         const string TracksFolder = "Assets/Tracks";
-        const string GrassPhysicsPath = "Assets/Physics/Grass.asset";
+        internal const string GrassPhysicsPath = "Assets/Physics/Grass.asset";
         const string RoadMaterialPath = "Assets/Materials/Road.mat";
         const string GrassMaterialPath = "Assets/Materials/Grass.mat";
         static readonly (string path, Color colour)[] GuideMaterials =
@@ -856,7 +856,7 @@ namespace CarRace.UnityGame.EditorTools
 
         /// <summary>Grass grips at 0.45 of asphalt: enough to steer back onto the road from
         /// the verge, which at 0.35 was a struggle, and still well short of the road.</summary>
-        static void EnsureGrassPhysics()
+        internal static void EnsureGrassPhysics()
         {
             var grass = LoadOrCreate(GrassPhysicsPath, "Grass");
             grass.dynamicFriction = 0.45f;

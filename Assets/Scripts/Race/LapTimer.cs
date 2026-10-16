@@ -109,8 +109,13 @@ namespace CarRace.UnityGame
 
             Vector3 along = track.centre[(_index + 1) % n] - track.centre[(_index - 1 + n) % n];
             Vector3 facing = car.transform.forward;
-            along.y = 0f;
-            facing.y = 0f;
+            // Seen from above on the ground; on an authored 3D layout in 3D, since up the Curl or
+            // round a loop the road seen from above points nowhere useful.
+            if (!track.Is3D)
+            {
+                along.y = 0f;
+                facing.y = 0f;
+            }
             bool backwards = Vector3.Dot(along.normalized, facing.normalized) < -0.2f;
             _wrongWayFor = backwards ? _wrongWayFor + Time.fixedDeltaTime : 0f;
 

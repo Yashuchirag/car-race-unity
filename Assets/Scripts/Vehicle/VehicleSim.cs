@@ -88,9 +88,58 @@ namespace CarRace.Vehicle
 
         public float SteerPosition => _steerPosition;
 
+        // ---- fan and thrusters: state ------------------------------------------------
+
+        /// <summary>Air left in the tank, kg: full when built and after Reset.</summary>
+        public float AirKg;
+        public float AirShare => Config.TankAirKg > 0f ? AirKg / Config.TankAirKg : 0f;
+
+        /// <summary>
+        /// The car's mass now, with the air left in it. The caller owns the rigid body, so it sets
+        /// this on the body every step; on a car without a tank it is Config.Mass.
+        /// </summary>
+        public float CurrentMass => Config.Mass + AirKg;
+
+        /// <summary>
+        /// In the air, levels the car (righting it when it is upside down) and lets the steering
+        /// fly it: while lifting, steering banks the car, which is what makes lift curve its path,
+        /// and the nose is kept pointing where the car is going, as a pilot's feet keep an
+        /// aeroplane's; with no lift to turn with, steering just turns the car. Landing, it holds the
+        /// car square to the road under its wheels. With three wheels down it does nothing. Off,
+        /// the attitude thrusters follow AirPitch, AirYaw and AirRoll directly. On by default.
+        /// </summary>
+        public bool FlightAssist = true;
+
+        /// <summary>What the fan and thrusters did on the last step, for telemetry and the HUD.</summary>
+        public float FanForce { get; private set; }
+        public float FanSeal { get; private set; }
+        public float RearThrust { get; private set; }
+        public float LiftThrust { get; private set; }
+        /// <summary>Attitude thruster torque on the last step, body frame: pitch, yaw, roll.</summary>
+        public Vector3 AttitudeTorque { get; private set; }
+        /// <summary>Height of the car's floor over the surface straight below, m; infinity when
+        /// there is none within reach of the ceiling's probe.</summary>
+        public float HeightAboveSurface { get; private set; } = float.PositiveInfinity;
+
+        const float BumpStopSquashM = 0.06f;       // most a bump stop compresses
+
+        // The ceiling: lift chases a climb rate that falls with the room left under it.
+        const float CeilingClimbPerMetre = 1.0f;    // m/s of climb wanted per metre of room
+        const float CeilingSpeedGain = 4.0f;        // 1/s
+        const float CeilingProbeMarginM = 10f;
+        // The flight assist.
+        const float AirYawRate = 1.2f;              // rad/s at full steering, with no lift to turn with
+        /// <summary>Bank at full steering while lifting, rad.</summary>
+        public const float AirBankMax = 0.6f;
+        const float AirNoseGain = 3f;               // rad/s of yaw per rad between the nose and the path
+        const float AssistRateGain = 25f;           // 1/s: thrusters act at once, so the rate loop is quick
+        const float AssistLinearGain = 8f;          // 1/s, near level
+        const float AssistBrakeMargin = 0.85f;      // share of the thrusters' torque planned for stopping
+
         public VehicleSim(CarConfig config)
         {
             Config = config;
+            AirKg = config.TankAirKg;
             Drivetrain = new Drivetrain(config);
 
             float halfTrack = config.TrackWidth * 0.5f;
@@ -136,6 +185,10 @@ namespace CarRace.Vehicle
             foreach (var w in Wheels) w.Reset();
             Drivetrain.Reset();
             _steerPosition = 0f;
+            AirKg = Config.TankAirKg;
+            FanForce = FanSeal = RearThrust = LiftThrust = 0f;
+            AttitudeTorque = Vector3.Zero;
+            HeightAboveSurface = float.PositiveInfinity;
         }
 
         public Wrench Step(in BodyState body, in VehicleInputs input, IGround ground, float dt)
@@ -154,6 +207,8 @@ namespace CarRace.Vehicle
             for (int i = 0; i < 4; i++) UpdateTyre(Wheels[i], body, ref wrench, dt);
 
             ApplyAerodynamics(body, ref wrench);
+            if (Config.FanSuctionN > 0f) ApplyFan(body, input, ref wrench);
+            if (Config.HasThrusters) ApplyThrusters(body, input, ground, ref wrench, dt);
             return wrench;
         }
 
@@ -201,7 +256,10 @@ namespace CarRace.Vehicle
             Vector3 down = -body.Up;
             float reach = Config.SuspensionRestLength + tyre.Radius;
 
-            var hit = ground.Probe(attach, down, reach, tyre.Radius);
+            // A fan car looks past full droop by its seal gap: a corner whose wheel has just left
+            // the road still seals in part, as a skirt does, rather than all at once ceasing to.
+            float probe = Config.FanSuctionN > 0f ? reach + Config.FanSealGapM : reach;
+            var hit = ground.Probe(attach, down, probe, tyre.Radius);
             w.PreviousCompression = w.Compression;
             w.WasGrounded = w.Grounded;
 
@@ -210,9 +268,11 @@ namespace CarRace.Vehicle
                 w.Grounded = false;
                 w.Compression = 0f;
                 w.Load = 0f;
+                w.Rise = float.PositiveInfinity;
                 return;
             }
 
+            w.Rise = StaticCompression(w.IsFront) - (reach - hit.Distance);
             float compression = Clamp(reach - hit.Distance, 0f, Config.SuspensionTravel);
             w.Compression = compression;
             w.Grounded = compression > 0f;
@@ -238,6 +298,13 @@ namespace CarRace.Vehicle
             float damperForce = Clamp(damping * rate,
                                       -Config.MaxDamperForce, Config.MaxDamperForce);
             w.Load = MathF.Max(spring + damperForce, 0f);
+
+            // Past full travel the bump stop takes over, so a corner loaded beyond what the
+            // spring can hold does not let the body sink through the road. Its squash is capped:
+            // a probe that starts under the surface reads as deep beyond travel, and a stop taken
+            // at its word there throws the car off the road.
+            float beyond = MathF.Min(reach - hit.Distance - Config.SuspensionTravel, BumpStopSquashM);
+            if (beyond > 0f && Config.BumpStopRate > 0f) w.Load += Config.BumpStopRate * beyond;
         }
 
         /// <summary>
@@ -443,6 +510,175 @@ namespace CarRace.Vehicle
                          body.ToWorldDirection(new Vector3(0f, 0f, Config.FrontAxleToCg)));
             wrench.AddAt(down * (q * Config.LiftRearClA),
                          body.ToWorldDirection(new Vector3(0f, 0f, -Config.RearAxleToCg)));
+        }
+
+        // ---- fan and thrusters --------------------------------------------------
+
+        /// <summary>
+        /// The underbody fan: suction along the car's down axis, through the centre of mass, at
+        /// any speed, so the tyres press on a wall or a ceiling as they do on the flat. A corner's
+        /// skirt seals while the body there is at or below its static ride height and lets go as
+        /// it rises FanSealGapM above it, whether or not that corner's wheel still touches: on a
+        /// twisting road one diagonal pair goes light and can lift a little, and a skirt that
+        /// stopped sealing the moment it did dropped the car off a ceiling. Suction is the fan
+        /// setting times the share of corners sealed.
+        /// </summary>
+        void ApplyFan(in BodyState body, in VehicleInputs input, ref Wrench wrench)
+        {
+            float gap = MathF.Max(Config.FanSealGapM, 1e-3f);
+            float seal = 0f;
+            foreach (var w in Wheels) seal += Clamp(1f - w.Rise / gap, 0f, 1f);
+            FanSeal = seal * 0.25f;
+            FanForce = Clamp(input.Fan, 0f, 1f) * Config.FanSuctionN * FanSeal;
+            wrench.Force -= body.Up * FanForce;
+        }
+
+        /// <summary>
+        /// Rear boost, lift and the attitude thrusters, all on one tank of air, used at thrust over
+        /// exhaust speed (an attitude thruster's thrust being its torque over its lever arm). The
+        /// car gets lighter as it goes: see CurrentMass. With two or more wheels down the tank
+        /// refills. When the step needs more air than is left, every thruster gets its share of
+        /// what there is.
+        /// </summary>
+        void ApplyThrusters(in BodyState body, in VehicleInputs input, IGround ground, ref Wrench wrench, float dt)
+        {
+            int grounded = 0;
+            foreach (var w in Wheels) if (w.Grounded) grounded++;
+            if (grounded >= 2) AirKg = MathF.Min(Config.TankAirKg, AirKg + Config.RefillKgPerS * dt);
+
+            HeightAboveSurface = float.PositiveInfinity;
+            if (Config.CeilingM > 0f)
+            {
+                var below = ground.Probe(body.Position, -Vector3.UnitY, Config.CeilingM + CeilingProbeMarginM, 0.05f);
+                if (below.Hit) HeightAboveSurface = below.Distance - Config.CgHeight;
+            }
+
+            float lift = Clamp(input.Lift, 0f, 1f) * Config.ThrustLiftN;
+            if (lift > 0f && !float.IsPositiveInfinity(HeightAboveSurface))
+                lift = MathF.Min(lift, CeilingLift(body, CurrentMass));
+            float rear = Clamp(input.Boost, 0f, 1f) * Config.ThrustRearN;
+            // The attitude thrusters work until the car is down on three wheels: on one or two it
+            // is landing, and nothing else holds it square to the road while it settles.
+            Vector3 torque = grounded < 3 ? Attitude(body, input, lift) : Vector3.Zero;
+
+            float thrust = lift + rear
+                         + (MathF.Abs(torque.X) + MathF.Abs(torque.Y) + MathF.Abs(torque.Z)) / MathF.Max(Config.AttitudeLeverM, 0.1f);
+            float needed = thrust / MathF.Max(Config.ExhaustSpeedMs, 1f) * dt;
+            if (needed > 0f)
+            {
+                float share = needed > AirKg ? AirKg / needed : 1f;
+                AirKg = MathF.Max(0f, AirKg - needed * share);
+                lift *= share;
+                rear *= share;
+                torque *= share;
+            }
+
+            LiftThrust = lift;
+            RearThrust = rear;
+            AttitudeTorque = torque;
+            wrench.Force += body.Up * lift + body.Forward * rear;
+            wrench.Torque += body.ToWorldDirection(torque);
+        }
+
+        /// <summary>
+        /// The most lift that still brings the car to rest just under the ceiling. Lift chases a
+        /// climb rate that falls with the room left, so the car eases up to the ceiling instead of
+        /// coasting through it, as a plain fade with height lets it do. Lift tilted far over is not
+        /// lifting the car, so it is left alone.
+        /// </summary>
+        float CeilingLift(in BodyState body, float mass)
+        {
+            float upY = body.Up.Y;
+            if (upY < 0.2f) return Config.ThrustLiftN;
+            float room = Config.CeilingM - HeightAboveSurface;
+            float wantedClimb = CeilingClimbPerMetre * room;
+            float vertical = mass * (Physics.Gravity + CeilingSpeedGain * (wantedClimb - body.Velocity.Y));
+            return Clamp(vertical / upY, 0f, Config.ThrustLiftN);
+        }
+
+        /// <summary>
+        /// Attitude thruster torque in the body frame (x pitch, y yaw, z roll), each axis limited
+        /// to AttitudeTorqueNm. With the assist, the car's up is turned onto the target up the
+        /// shortest way, rolling when exactly upside down, which is the reveal's half roll to land
+        /// on its wheels; yaw follows the steering, and while lifting the target up leans into the
+        /// turn. Landing, with a wheel or two down, the target is the road those wheels touch, so
+        /// the car comes down square to a banked road or a wall. Without the assist, the three air
+        /// inputs are torque directly.
+        /// </summary>
+        Vector3 Attitude(in BodyState body, in VehicleInputs input, float lift)
+        {
+            float limit = Config.AttitudeTorqueNm;
+            if (limit <= 0f) return Vector3.Zero;
+            if (!FlightAssist)
+            {
+                // A positive turn about +X dips the nose and one about +Z lifts the right side,
+                // so nose up and roll right are the negative turns.
+                return new Vector3(-Clamp(input.AirPitch, -1f, 1f), Clamp(input.AirYaw, -1f, 1f),
+                                   -Clamp(input.AirRoll, -1f, 1f)) * limit;
+            }
+
+            Vector3 inertia = Config.Inertia;
+            Quaternion toBody = Quaternion.Conjugate(body.Orientation);
+            Vector3 omega = Vector3.Transform(body.AngularVelocity, toBody);
+            float steer = Clamp(input.Steer, -1f, 1f);
+
+            Vector3 targetUp = Vector3.UnitY;
+            Vector3 touching = Vector3.Zero;
+            foreach (var w in Wheels) if (w.Grounded) touching += w.ContactNormal;
+            Vector3 flatRight = body.Right;
+            flatRight.Y = 0f;
+            if (touching.LengthSquared() > 1e-6f)
+            {
+                targetUp = Vector3.Normalize(touching);
+            }
+            else if (lift > 0f && flatRight.LengthSquared() > 1e-4f)
+            {
+                float bank = steer * AirBankMax;
+                targetUp = Vector3.UnitY * MathF.Cos(bank) + Vector3.Normalize(flatRight) * MathF.Sin(bank);
+            }
+
+            // Yaw: while lifting at speed, keep the nose on the way the car is going, so the banked
+            // lift turns the path rather than the car crabbing; otherwise the steering turns it.
+            float wantYaw = steer * AirYawRate;
+            var flatVelocity = new Vector3(body.Velocity.X, 0f, body.Velocity.Z);
+            Vector3 nose = body.Forward;
+            nose.Y = 0f;
+            if (lift > 0f && flatVelocity.Length() > 3f && nose.LengthSquared() > 1e-4f && touching.LengthSquared() < 1e-6f)
+            {
+                Vector3 going = Vector3.Normalize(flatVelocity);
+                nose = Vector3.Normalize(nose);
+                float slip = MathF.Atan2(Vector3.Dot(Vector3.Cross(nose, going), Vector3.UnitY), Vector3.Dot(nose, going));
+                wantYaw = AirNoseGain * slip;
+            }
+
+            Vector3 up = body.Up;
+            Vector3 axis = Vector3.Cross(up, targetUp);
+            float sin = axis.Length();
+            float angle = MathF.Atan2(sin, Vector3.Dot(up, targetUp));
+            axis = sin > 1e-5f ? axis / sin : body.Forward;
+            Vector3 error = Vector3.Transform(axis * angle, toBody);
+
+            var alpha = new Vector3(Chase(error.X, omega.X, limit / inertia.X),
+                                    AssistRateGain * (wantYaw - omega.Y),
+                                    Chase(error.Z, omega.Z, limit / inertia.Z));
+            return new Vector3(Clamp(alpha.X * inertia.X, -limit, limit),
+                               Clamp(alpha.Y * inertia.Y, -limit, limit),
+                               Clamp(alpha.Z * inertia.Z, -limit, limit));
+        }
+
+        /// <summary>
+        /// Angular acceleration chasing the turn rate that can still stop at zero error under the
+        /// thrusters' own acceleration: the square root curve of a time optimal stop, linear near
+        /// zero so that it settles without chattering. Continuous where the two meet.
+        /// </summary>
+        static float Chase(float error, float rate, float alphaMax)
+        {
+            float a = alphaMax * AssistBrakeMargin;
+            float k = AssistLinearGain;
+            float e = MathF.Abs(error);
+            float linear = a / (k * k);
+            float wanted = e < linear ? k * e : MathF.Sqrt(2f * a * (e - linear * 0.5f));
+            return AssistRateGain * (MathF.Sign(error) * wanted - rate);
         }
 
         static float Clamp(float v, float lo, float hi) => v < lo ? lo : (v > hi ? hi : v);

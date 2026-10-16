@@ -40,6 +40,14 @@ namespace CarRace.UnityGame.EditorTools
         const string CatalogPath = "Assets/Resources/" + CarDesigns.ResourceName + ".asset";
         public static readonly string[] Designs = { "GT", "Muscle", "Supercar", "Hot Hatch" };
         public const int GT = 0, Muscle = 1, Supercar = 2, HotHatch = 3;
+
+        /// <summary>The imaginary circuit's car (PLAN_IMAGINARY_CIRCUIT.md), its body from
+        /// Tools/blender/aether.py. Not one of the lobby's Designs: those are looks for the one
+        /// chassis every circuit car shares, and the Aether's chassis is its own.</summary>
+        public const int Aether = 100;
+        static readonly Vector3 AetherEye = new Vector3(-0.30f, 0.90f, -0.3325f);
+        static readonly (float wheelbase, float frontBias, float track, float cg)
+            SharedChassis = (2.65f, 0.48f, 1.6f, 0.45f), AetherChassis = (2.85f, 0.45f, 1.72f, 0.40f);
         const string TrimPath = "Assets/Materials/CarTrim.mat";
         const string RimPath = "Assets/Materials/CarRim.mat";
         const string DarkRimPath = "Assets/Materials/CarRimDark.mat";
@@ -78,16 +86,10 @@ namespace CarRace.UnityGame.EditorTools
                 AssetDatabase.CreateAsset(catalog, CatalogPath);
             }
             catalog.designs.Clear();
-            Material[] detailMaterials =
-            {
-                ClearGlass(), Lit(TrimPath, new Color(0.035f, 0.035f, 0.04f), 0.35f, 0f),
-                Glow(HeadlightPath, new Color(1f, 0.97f, 0.9f) * 2.2f),
-                Glow(TaillightPath, new Color(1.3f, 0.02f, 0.02f)),   // brighter and the bloom turns it orange
-                Lit(ChromePath, new Color(0.85f, 0.85f, 0.87f), 0.9f, 1f),
-            };
+            Material[] detailMaterials = DetailMaterials();
             for (int d = 0; d < Designs.Length; d++)
             {
-                var (body, details, interior) = BlenderDesign(definition, Designs[d]);
+                var (body, details, interior) = BlenderDesign(definition, Designs[d], SharedChassis);
                 Vector3 eye = Eyes[d];
                 catalog.designs.Add(new CarDesigns.Design
                 {
@@ -102,24 +104,49 @@ namespace CarRace.UnityGame.EditorTools
 
         static CarDesigns _designs;
 
+        /// <summary>The details' materials, in the order every body's Details mesh has them.</summary>
+        static Material[] DetailMaterials() => new[]
+        {
+            ClearGlass(), Lit(TrimPath, new Color(0.035f, 0.035f, 0.04f), 0.35f, 0f),
+            Glow(HeadlightPath, new Color(1f, 0.97f, 0.9f) * 2.2f),
+            Glow(TaillightPath, new Color(1.3f, 0.02f, 0.02f)),   // brighter and the bloom turns it orange
+            Lit(ChromePath, new Color(0.85f, 0.85f, 0.87f), 0.9f, 1f),
+        };
+
         /// <summary>Builds <paramref name="design"/>'s looks onto <paramref name="car"/> and
         /// returns the four wheel pivots, FL FR RL RR, for CarController to spin and steer.</summary>
         public static Transform[] Build(Transform car, CarDefinition definition, int layer, Material paint, int design = GT)
         {
-            CarDesigns catalog = EnsureDesigns(definition);
-            Mesh bodyMesh = catalog.designs[design].body, detailsMesh = catalog.designs[design].details;
+            Mesh bodyMesh, detailsMesh, interiorMesh;
+            Material[] detailMaterials;
+            Vector3 eye;
+            if (design == Aether)
+            {
+                (bodyMesh, detailsMesh, interiorMesh) = BlenderDesign(definition, "Aether", AetherChassis);
+                detailMaterials = DetailMaterials();
+                eye = new Vector3(AetherEye.x, AetherEye.y - definition.cgHeight, AetherEye.z);
+            }
+            else
+            {
+                CarDesigns catalog = EnsureDesigns(definition);
+                bodyMesh = catalog.designs[design].body;
+                detailsMesh = catalog.designs[design].details;
+                interiorMesh = catalog.designs[design].interior;
+                detailMaterials = catalog.designs[design].detailMaterials;
+                eye = catalog.designs[design].eye;
+            }
 
             MakePaint(paint);
             Part(car, "Body", bodyMesh, layer, paint);
-            Part(car, "Body Details", detailsMesh, layer, catalog.designs[design].detailMaterials);
+            Part(car, "Body Details", detailsMesh, layer, detailMaterials);
             // The cabin, apart so that it casts no shadow: its shadows fall inside the body, and
             // every car drew them into all four shadow cascades for nothing.
-            Transform cabin = Part(car, CarDesigns.InteriorName, catalog.designs[design].interior, layer,
+            Transform cabin = Part(car, CarDesigns.InteriorName, interiorMesh, layer,
                                    Lit(InteriorPath, new Color(0.075f, 0.075f, 0.08f), 0.25f, 0f));
             cabin.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             var cockpit = new GameObject(CarCamera.CockpitName) { layer = layer };
             cockpit.transform.SetParent(car, false);
-            cockpit.transform.localPosition = catalog.designs[design].eye;
+            cockpit.transform.localPosition = eye;
 
             Material tyre = Lit(SkidpadSceneBuilder.TyreMaterialPath, new Color(0.055f, 0.055f, 0.06f), 0.28f, 0f);
             Textured(tyre, "_BumpMap", "_NORMALMAP", "Tyre Normal.png", normalMap: true);
@@ -241,12 +268,14 @@ namespace CarRace.UnityGame.EditorTools
         /// default car: checked against the definition, since a different wheelbase or track
         /// would leave the wheels outside their arches, and against the import, whose axes can
         /// go wrong without an error (headlights must end up in front, taillights behind).</summary>
-        static (Mesh body, Mesh details, Mesh interior) BlenderDesign(CarDefinition definition, string name)
+        static (Mesh body, Mesh details, Mesh interior) BlenderDesign(CarDefinition definition, string name,
+            (float wheelbase, float frontBias, float track, float cg) chassis)
         {
-            if (Mathf.Abs(definition.wheelbase - 2.65f) > 0.005f || Mathf.Abs(definition.frontWeightBias - 0.48f) > 0.005f
-                || Mathf.Abs(definition.trackWidth - 1.6f) > 0.005f || Mathf.Abs(definition.cgHeight - 0.45f) > 0.005f)
+            if (Mathf.Abs(definition.wheelbase - chassis.wheelbase) > 0.005f || Mathf.Abs(definition.frontWeightBias - chassis.frontBias) > 0.005f
+                || Mathf.Abs(definition.trackWidth - chassis.track) > 0.005f || Mathf.Abs(definition.cgHeight - chassis.cg) > 0.005f)
                 throw new System.InvalidOperationException(
-                    $"The {name} body is built for a 2.65 m wheelbase, 0.48 front bias, 1.6 m track and 0.45 m CG: change KEYS and the constants in Tools/blender/car.py to match the Car Definition and rerun it.");
+                    $"The {name} body is built for a {chassis.wheelbase} m wheelbase, {chassis.frontBias} front bias, {chassis.track} m track and {chassis.cg} m CG: " +
+                    $"change the constants in {(name == "Aether" ? "Tools/blender/aether.py" : "Tools/blender/car.py, and KEYS,")} to match the Car Definition and rerun it.");
             string path = $"{CarArt}/{name}.fbx";
             var importer = AssetImporter.GetAtPath(path) as ModelImporter;
             if (importer == null)

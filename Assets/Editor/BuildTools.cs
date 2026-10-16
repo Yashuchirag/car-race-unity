@@ -25,6 +25,8 @@ namespace CarRace.UnityGame.EditorTools
                 var scenes = new System.Collections.Generic.List<string> { "Assets/Scenes/Lobby.unity" };
                 foreach (string file in System.IO.Directory.GetFiles("Assets/Scenes", "Track *.unity"))
                     scenes.Add(file.Replace('\\', '/'));
+                // The imaginary circuit's proving ground, opened with -track "Proving Ground".
+                if (System.IO.File.Exists(ProvingGroundBuilder.ScenePath)) scenes.Add(ProvingGroundBuilder.ScenePath);
                 return scenes.ToArray();
             }
         }
@@ -40,11 +42,17 @@ namespace CarRace.UnityGame.EditorTools
         [MenuItem("CarRace/Build Windows Development Player")]
         public static void BuildWindowsDevelopment() => Build(DevelopmentOutput, BuildOptions.Development);
 
-        static void Build(string output, BuildOptions buildOptions)
+        /// <summary>The proving ground alone, opening straight onto it: quick to build, and for
+        /// driving the Aether before the imaginary circuit has a place in the lobby.</summary>
+        [MenuItem("CarRace/Build Proving Ground Player")]
+        public static void BuildProvingGround() => Build("Builds/ProvingGround/CarRace.exe", BuildOptions.None,
+                                                         new[] { ProvingGroundBuilder.ScenePath });
+
+        static void Build(string output, BuildOptions buildOptions, string[] scenes = null)
         {
             var options = new BuildPlayerOptions
             {
-                scenes = Scenes,
+                scenes = scenes ?? Scenes,
                 locationPathName = output,
                 target = BuildTarget.StandaloneWindows64,
                 options = buildOptions,

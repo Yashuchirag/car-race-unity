@@ -44,6 +44,58 @@ namespace CarRace.Track
 
         public int Count => Line != null ? Line.Length : 0;
 
+        // ---- authored 3D layouts --------------------------------------------------
+
+        /// <summary>
+        /// The road's up at each sample, for an authored 3D layout (Tools/trackgen/layout3d.py):
+        /// banked walls, loops, a tube the road twists inside, road upside down. Null on a circuit
+        /// that lies on the ground, where up is world up and every method here works exactly as it
+        /// always has: the 3D branches below are taken only when this is set.
+        /// </summary>
+        public Vector3[] Up;
+        /// <summary>The layout's section at each sample (Section*); null unless 3D.</summary>
+        public byte[] Section;
+        /// <summary>Tube radius at each sample, 0 outside a tube, and the height of the tube's axis
+        /// over the road along the road's upright up.</summary>
+        public float[] TubeRadius, TubePivot;
+        /// <summary>The layout's planned speed at each sample, m/s; null unless 3D.</summary>
+        public float[] PlannedSpeed;
+
+        public const byte SectionRoad = 0, SectionTube = 1, SectionWall = 2, SectionLoop = 3,
+                          SectionCurl = 4, SectionFlight = 5, SectionGap = 6;
+
+        public bool Is3D => Up != null;
+
+        /// <summary>No road here: the path through the air across a gap or after the Curl.</summary>
+        public bool IsAir(int index)
+            => Section != null && (Section[index] == SectionFlight || Section[index] == SectionGap);
+
+        public Vector3 UpAt(int index) => Up != null ? Up[Wrap(index)] : Vector3.UnitY;
+
+        /// <summary>The direction to the right of <paramref name="forward"/> in the road's own
+        /// plane at <paramref name="index"/>; on a flat circuit, Right(forward).</summary>
+        public Vector3 RightAt(int index, Vector3 forward)
+            => Up != null ? Vector3.Normalize(Vector3.Cross(Up[Wrap(index)], forward)) : Right(forward);
+
+        /// <summary>
+        /// The sample nearest <paramref name="position"/> within <paramref name="window"/> samples
+        /// of <paramref name="hint"/>, measured in 3D. A loop crosses itself in plan view and the Curl
+        /// passes over the road it came along, so a search that ignores height or spans the whole
+        /// lap can pick the wrong pass.
+        /// </summary>
+        public int NearestFrom(int hint, Vector3 position, int window)
+        {
+            int best = Wrap(hint);
+            float bestDistance = float.MaxValue;
+            for (int k = -window; k <= window; k++)
+            {
+                int i = Wrap(hint + k);
+                float d = Vector3.DistanceSquared(Centre[i], position);
+                if (d < bestDistance) { bestDistance = d; best = i; }
+            }
+            return best;
+        }
+
         /// <summary>
         /// Two passing lanes, fixed on the road rather than hung off the racing line: [0] left
         /// of the centreline, [1] right, each LaneHalfM[i] from it. Two cars side by side take
@@ -215,7 +267,9 @@ namespace CarRace.Track
                 float span = k * SampleSpacingM;
                 var raw = new float[n];
                 for (int i = 0; i < n; i++)
-                    raw[i] = (Line[Wrap(i + k)].Y - 2f * Line[i].Y + Line[Wrap(i - k)].Y) / (span * span);
+                    raw[i] = Up == null
+                        ? (Line[Wrap(i + k)].Y - 2f * Line[i].Y + Line[Wrap(i - k)].Y) / (span * span)
+                        : Vector3.Dot(Line[Wrap(i + k)] - 2f * Line[i] + Line[Wrap(i - k)], Up[i]) / (span * span);
                 _vertical = new float[n];
                 for (int i = 0; i < n; i++)
                 {
@@ -249,7 +303,16 @@ namespace CarRace.Track
         public Vector3 Tangent(Vector3[] path, int index)
         {
             Vector3 delta = path[Wrap(index + 1)] - path[Wrap(index - 1)];
-            delta.Y = 0f;
+            if (Up != null)
+            {
+                // In the road's own plane, which on a wall or upside down is not the ground's.
+                Vector3 up = Up[Wrap(index)];
+                delta -= up * Vector3.Dot(delta, up);
+            }
+            else
+            {
+                delta.Y = 0f;
+            }
             float length = delta.Length();
             return length > 1e-6f ? delta / length : Vector3.UnitZ;
         }
@@ -302,8 +365,35 @@ namespace CarRace.Track
         {
             Vector3 forward = Tangent(path, index);
             Vector3 delta = position - path[index];
+            if (Up != null) return Vector3.Dot(delta, RightAt(index, forward));
             delta.Y = 0f;
             return Vector3.Dot(delta, Right(forward));
+        }
+
+        /// <summary>
+        /// SignedCurvature in the road's own plane at each sample, for a 3D layout: the turn the
+        /// steering has to make, which on a wall or upside down is not the turn seen from above.
+        /// With no up given it is SignedCurvature itself.
+        /// </summary>
+        public static float[] SignedCurvature(Vector3[] path, Vector3[] up, int stride)
+        {
+            if (up == null) return SignedCurvature(path, stride);
+            int n = path.Length;
+            var curvature = new float[n];
+            if (stride < 1) stride = 1;
+            for (int i = 0; i < n; i++)
+            {
+                Vector3 u = up[i];
+                Vector3 a = path[((i - stride) % n + n) % n], b = path[i], c = path[(i + stride) % n];
+                Vector3 d1 = b - a, d2 = c - b, span = c - a;
+                d1 -= u * Vector3.Dot(d1, u);
+                d2 -= u * Vector3.Dot(d2, u);
+                span -= u * Vector3.Dot(span, u);
+                float lengths = d1.Length() * d2.Length() * span.Length();
+                if (lengths < 1e-9f) continue;
+                curvature[i] = 2f * Vector3.Dot(Vector3.Cross(d1, d2), u) / lengths;
+            }
+            return curvature;
         }
 
         /// <summary>The direction 90 degrees to the right of a flattened forward vector.</summary>

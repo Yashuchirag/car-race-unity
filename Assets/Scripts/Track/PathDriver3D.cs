@@ -1,0 +1,144 @@
+using System;
+using System.Numerics;
+using CarRace.Vehicle;
+
+namespace CarRace.Track
+{
+    /// <summary>
+    /// A scripted driver for an authored 3D layout (Tools/trackgen/layout3d.py), in a car with a
+    /// fan and thrusters: it steers to the centre line in the road's own plane, holds Pace of the
+    /// layout's planned speed, and in the air, once the flight assist has the car upright, holds
+    /// the path's height on lift and boosts to keep its speed. Not the AI, which comes with stage
+    /// 6 of PLAN_IMAGINARY_CIRCUIT.md: the harness's 3D lap and the game's autopilot drive with it,
+    /// so the two drive the same way.
+    /// </summary>
+    public sealed class PathDriver3D
+    {
+        readonly TrackData _track;
+        float _speedIntegral;
+
+        /// <summary>Share of the layout's planned speed to hold.</summary>
+        public float Pace = 1f;
+
+        public PathDriver3D(TrackData track) => _track = track;
+
+        /// <summary>
+        /// Inputs for this step: <paramref name="index"/> is the car's sample, kept by the caller,
+        /// and <paramref name="input"/> the last step's, whose fan and gear settings carry through.
+        /// </summary>
+        public VehicleInputs Drive(in BodyState b, VehicleSim sim, int index, VehicleInputs input, float dt)
+        {
+            var track = _track;
+            var cfg = sim.Config;
+            float speed = Vector3.Dot(b.Velocity, b.Forward);
+            int ahead = track.Wrap(index + (int)MathF.Round(MathF.Max(MathF.Abs(speed), 5f) * 0.3f / track.SampleSpacingM));
+
+            Vector3 up = track.UpAt(index);
+            Vector3 forward = track.Tangent(track.Centre, index);
+            Vector3 right = track.RightAt(index, forward);
+            float lateral = Vector3.Dot(b.Position - track.Centre[index], right);
+            Vector3 facing = b.Forward - up * Vector3.Dot(b.Forward, up);
+            float heading = MathF.Atan2(Vector3.Dot(Vector3.Cross(forward, facing), up), Vector3.Dot(forward, facing));
+            float lockRad = cfg.MaxSteerAngleDegrees * MathF.PI / 180f / (1f + MathF.Abs(speed) / cfg.SteerFalloffSpeed);
+            // On a wall or banked road gravity pulls the car across it, so the tyres must hold that
+            // as well as the bend: steer for the bend's curvature plus gravity's pull across, over v^2.
+            float across = Physics.Gravity * right.Y / MathF.Max(speed * speed, 25f);
+            // How fast the car is turning against the road: the damping that catches a slide early.
+            float yawAgainstRoad = Vector3.Dot(b.AngularVelocity, up) - MathF.Abs(speed) * track.LineCurvature[index];
+            float wanted = MathF.Atan(cfg.Wheelbase * (track.LineCurvature[ahead] + across)) - 0.7f * heading
+                         - MathF.Atan2(2f * lateral, MathF.Max(MathF.Abs(speed), 6f)) - 0.15f * yawAgainstRoad;
+            input.Steer = Math.Clamp(wanted / lockRad, -1f, 1f);
+
+            float target = track.PlannedSpeed[ahead] * Pace;
+            int grounded = 0;
+            foreach (var w in sim.Wheels) if (w.Grounded) grounded++;
+            bool overRoad = !track.IsAir(index);
+            if (overRoad && grounded >= 3)
+            {
+                HoldSpeed(ref input, target, speed, dt);
+                // On a wall or upside down, brake gently: braking hard while the road twists under
+                // the car spins it, as trail braking does on the flat.
+                if (up.Y < 0.9f) input.Brake = MathF.Min(input.Brake, 0.3f);
+                input.Lift = 0f;
+                input.Boost = 0f;
+                return input;
+            }
+
+            // In the air the road's frame says nothing useful (after the Curl it rolls through the
+            // half turn), so steer by the path seen from above. Upside down a turn of the steering
+            // yaws the car the other way, so leave it alone until the assist has the car upright.
+            input.Throttle = 0f;
+            input.Brake = 0f;
+            Vector3 path = Flat(track.Centre[track.Wrap(index + 2)] - track.Centre[track.Wrap(index - 2)]);
+            Vector3 nose = Flat(b.Forward);
+            float upY = b.Up.Y;
+            if (upY > 0.5f)
+            {
+                // Pure pursuit on the way the car is going: aim at the path 20 m on, work out the
+                // sideways acceleration that arcs there, and bank for it; the assist banks the car
+                // on the steering and keeps its nose on its path, so lift does the turning.
+                Vector3 velocity = Flat(b.Velocity);
+                int aim = track.Wrap(index + (int)MathF.Round(20f / track.SampleSpacingM));
+                Vector3 toAim = Flat(track.Centre[aim] - b.Position);
+                float alpha = MathF.Atan2(Vector3.Dot(Vector3.Cross(velocity, toAim), Vector3.UnitY), Vector3.Dot(velocity, toAim));
+                float flatSpeed = MathF.Sqrt(b.Velocity.X * b.Velocity.X + b.Velocity.Z * b.Velocity.Z);
+                float sideways = 2f * flatSpeed * flatSpeed * MathF.Sin(alpha) / 20f;
+                input.Steer = Math.Clamp(MathF.Atan(sideways / Physics.Gravity) / VehicleSim.AirBankMax, -1f, 1f);
+                float force;
+                if (overRoad)
+                {
+                    // Over road and not yet down on three wheels: settle onto it at walking pace,
+                    // or climb back to it if the car has come in under its surface.
+                    float above = Vector3.Dot(b.Position - track.Centre[index], track.UpAt(index)) - cfg.CgHeight;
+                    float wantClimb = Math.Clamp(-2f * above, -0.6f, 2f);
+                    force = sim.CurrentMass * (Physics.Gravity + 4f * (wantClimb - b.Velocity.Y));
+                }
+                else
+                {
+                    // Height of the path, a little over it so the car settles onto the road ahead
+                    // from above rather than meeting its edge, and how fast it falls at the car's speed.
+                    float wantY = track.Centre[index].Y + cfg.CgHeight + 0.6f;
+                    float slope = (track.Centre[track.Wrap(index + 1)].Y - track.Centre[track.Wrap(index - 1)].Y) / (2f * track.SampleSpacingM);
+                    float wantClimb = slope * MathF.Max(Vector3.Dot(b.Velocity, path), 0f);
+                    force = sim.CurrentMass * (Physics.Gravity + 2.5f * (wantY - b.Position.Y) + 3f * (wantClimb - b.Velocity.Y));
+                }
+                input.Lift = Math.Clamp(force / upY / cfg.ThrustLiftN, 0f, 1f);
+            }
+            else
+            {
+                input.Steer = 0f;
+                input.Lift = 0f;
+            }
+            float along = Vector3.Dot(b.Velocity, path);
+            input.Boost = along < target - 1f && Vector3.Dot(nose, path) > 0.9f ? 1f : 0f;
+            return input;
+        }
+
+        /// <summary>Throttle and brake for a target speed: proportional with a little integral,
+        /// as the harness's rig holds speed.</summary>
+        void HoldSpeed(ref VehicleInputs input, float targetMs, float speed, float dt)
+        {
+            float error = targetMs - speed;
+            _speedIntegral = MathF.Max(-1f, MathF.Min(1f, _speedIntegral + error * dt * 0.6f));
+            float demand = error * 0.35f + _speedIntegral;
+
+            if (demand >= 0f)
+            {
+                input.Throttle = MathF.Min(demand, 1f);
+                input.Brake = 0f;
+            }
+            else
+            {
+                input.Throttle = 0f;
+                input.Brake = MathF.Min(-demand, 1f);
+            }
+        }
+
+        static Vector3 Flat(Vector3 v)
+        {
+            v.Y = 0f;
+            float length = v.Length();
+            return length > 1e-6f ? v / length : Vector3.UnitZ;
+        }
+    }
+}

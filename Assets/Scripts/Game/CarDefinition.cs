@@ -45,6 +45,19 @@ namespace CarRace.UnityGame
                 wearEnergy = CarConfig.ReferenceWearEnergy,
             };
 
+            public static TyreData From(in TyreConfig t) => new TyreData
+            {
+                mu = t.Mu,
+                latB = t.LatB, latC = t.LatC, latE = t.LatE,
+                longB = t.LongB, longC = t.LongC, longE = t.LongE,
+                loadSensitivity = t.LoadSensitivity,
+                nominalLoad = t.NominalLoad,
+                relaxationLength = t.RelaxationLength,
+                radius = t.Radius,
+                inertia = t.Inertia,
+                wearEnergy = t.WearEnergy,
+            };
+
             public TyreConfig ToConfig() => new TyreConfig
             {
                 Mu = mu,
@@ -95,6 +108,8 @@ namespace CarRace.UnityGame
         public float rollCentreHeightRear = 0.13f;
         public float suspensionRestLength = 0.25f;
         public float suspensionTravel = 0.18f;
+        [Tooltip("Bump stop past full travel, N/m. Zero on a road car.")]
+        public float bumpStopRate;
 
         [Header("Tyres")]
         public TyreData tyreFront = TyreData.Reference;
@@ -147,6 +162,21 @@ namespace CarRace.UnityGame
         public float maxSteerAngleDegrees = 33f;
         public float steerFalloffSpeed = 42f;
         public float steerRatePerSecond = 3.2f;
+
+        [Header("Fan and thrusters: the Aether's, zero on a road car")]
+        [Tooltip("Underbody fan suction at full, N.")]
+        public float fanSuctionN;
+        [Tooltip("How far a corner may rise above its static ride height before its skirt stops sealing, m.")]
+        public float fanSealGapM = 0.05f;
+        public float thrustRearN;
+        public float thrustLiftN;
+        public float attitudeTorqueNm;
+        public float attitudeLeverM = 1.5f;
+        public float tankAirKg;
+        public float exhaustSpeedMs = 590f;
+        public float refillKgPerS;
+        [Tooltip("Flight ceiling above the surface below, m.")]
+        public float ceilingM;
 
         public CarConfig ToConfig()
         {
@@ -220,7 +250,97 @@ namespace CarRace.UnityGame
                 MaxSteerAngleDegrees = maxSteerAngleDegrees,
                 SteerFalloffSpeed = steerFalloffSpeed,
                 SteerRatePerSecond = steerRatePerSecond,
+
+                BumpStopRate = bumpStopRate,
+                FanSuctionN = fanSuctionN,
+                FanSealGapM = fanSealGapM,
+                ThrustRearN = thrustRearN,
+                ThrustLiftN = thrustLiftN,
+                AttitudeTorqueNm = attitudeTorqueNm,
+                AttitudeLeverM = attitudeLeverM,
+                TankAirKg = tankAirKg,
+                ExhaustSpeedMs = exhaustSpeedMs,
+                RefillKgPerS = refillKgPerS,
+                CeilingM = ceilingM,
             };
+        }
+
+        /// <summary>
+        /// Every number from a config, so a car the harness defines and validates (the Aether,
+        /// CarConfig.Aether) becomes an asset without copying sixty numbers by hand.
+        /// </summary>
+        public void CopyFrom(CarConfig c)
+        {
+            carName = c.Name;
+            mass = c.Mass;
+            frontWeightBias = c.FrontWeightBias;
+            wheelbase = c.Wheelbase;
+            trackWidth = c.TrackWidth;
+            cgHeight = c.CgHeight;
+            inertia = Bridge.ToUnity(c.Inertia);
+
+            springRateFront = c.SpringRateFront;
+            springRateRear = c.SpringRateRear;
+            damperBumpFront = c.DamperBumpFront;
+            damperReboundFront = c.DamperReboundFront;
+            damperBumpRear = c.DamperBumpRear;
+            damperReboundRear = c.DamperReboundRear;
+            antiRollFront = c.AntiRollFront;
+            antiRollRear = c.AntiRollRear;
+            maxDamperForce = c.MaxDamperForce;
+            rollCentreHeightFront = c.RollCentreHeightFront;
+            rollCentreHeightRear = c.RollCentreHeightRear;
+            suspensionRestLength = c.SuspensionRestLength;
+            suspensionTravel = c.SuspensionTravel;
+            bumpStopRate = c.BumpStopRate;
+
+            tyreFront = TyreData.From(c.TyreFront);
+            tyreRear = TyreData.From(c.TyreRear);
+
+            torqueCurve = new TorquePoint[c.TorqueCurve.Length];
+            for (int i = 0; i < torqueCurve.Length; i++)
+                torqueCurve[i] = new TorquePoint { rpm = c.TorqueCurve[i].Rpm, newtonMetres = c.TorqueCurve[i].Torque };
+            idleRpm = c.IdleRpm;
+            revLimitRpm = c.RevLimitRpm;
+            engineInertia = c.EngineInertia;
+            engineBrakingTorque = c.EngineBrakingTorque;
+
+            gearRatios = (float[])c.GearRatios.Clone();
+            reverseRatio = c.ReverseRatio;
+            finalDrive = c.FinalDrive;
+            drivetrainEfficiency = c.DrivetrainEfficiency;
+            shiftTimeSeconds = c.ShiftTimeSeconds;
+            drive = c.Drive;
+            clutchTorqueCapacity = c.ClutchTorqueCapacity;
+            clutchLockRpm = c.ClutchLockRpm;
+            launchRpm = c.LaunchRpm;
+
+            diffPreloadTorque = c.DiffPreloadTorque;
+            diffPowerRamp = c.DiffPowerRamp;
+            diffCoastRamp = c.DiffCoastRamp;
+
+            maxBrakeTorque = c.MaxBrakeTorque;
+            brakeBias = c.BrakeBias;
+            handbrakeTorque = c.HandbrakeTorque;
+
+            dragCdA = c.DragCdA;
+            liftFrontClA = c.LiftFrontClA;
+            liftRearClA = c.LiftRearClA;
+
+            maxSteerAngleDegrees = c.MaxSteerAngleDegrees;
+            steerFalloffSpeed = c.SteerFalloffSpeed;
+            steerRatePerSecond = c.SteerRatePerSecond;
+
+            fanSuctionN = c.FanSuctionN;
+            fanSealGapM = c.FanSealGapM;
+            thrustRearN = c.ThrustRearN;
+            thrustLiftN = c.ThrustLiftN;
+            attitudeTorqueNm = c.AttitudeTorqueNm;
+            attitudeLeverM = c.AttitudeLeverM;
+            tankAirKg = c.TankAirKg;
+            exhaustSpeedMs = c.ExhaustSpeedMs;
+            refillKgPerS = c.RefillKgPerS;
+            ceilingM = c.CeilingM;
         }
     }
 }

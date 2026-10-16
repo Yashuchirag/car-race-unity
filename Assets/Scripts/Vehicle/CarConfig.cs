@@ -101,6 +101,14 @@ namespace CarRace.Vehicle
         public float SuspensionRestLength = 0.25f;  // m, fully extended
         public float SuspensionTravel = 0.18f;      // m, rest to fully compressed
 
+        /// <summary>
+        /// Rate of the bump stops beyond full travel, N/m. Zero, the default and every road car's,
+        /// means none: a spring at full travel then holds no more, which on the flat never matters.
+        /// The Aether needs them, because in a loop the fan and the turn together load a corner
+        /// with several times its weight, and with no stop the body sinks through the road.
+        /// </summary>
+        public float BumpStopRate;
+
         // ---- tyres ------------------------------------------------------------
         public TyreConfig TyreFront;
         public TyreConfig TyreRear;
@@ -152,6 +160,48 @@ namespace CarRace.Vehicle
         public float SteerFalloffSpeed = 42f;
         public float SteerRatePerSecond = 3.2f; // how fast the rack can move, full lock per second
 
+        // ---- fan and thrusters ------------------------------------------------
+        // The imaginary circuit's car (Aether, below). Zero on every other car, which leaves
+        // those cars exactly the ones the harness validates.
+
+        /// <summary>
+        /// Suction of the underbody fan at full, N, pulling the car along its own down axis
+        /// towards whatever its wheels stand on, at any speed. It works only while the skirts
+        /// seal: see FanSealGapM. With more suction than weight the car holds onto a ceiling.
+        /// </summary>
+        public float FanSuctionN;
+
+        /// <summary>
+        /// How far a corner may rise above its static ride height before its skirt stops
+        /// sealing, m. Suction falls with the share of corners still sealed, so a car that goes
+        /// light over a crest, or drops away from a ceiling, loses its suction.
+        /// </summary>
+        public float FanSealGapM = 0.05f;
+
+        public float ThrustRearN;          // N, the rear thrusters together: boost
+        public float ThrustLiftN;          // N, the corner thrusters together, along the car's up
+        public float AttitudeTorqueNm;     // N m, the most the attitude thrusters make about any axis
+        /// <summary>Lever arm of the attitude thrusters, m: their air use is torque over this,
+        /// over the exhaust speed.</summary>
+        public float AttitudeLeverM = 1.5f;
+
+        /// <summary>Air in a full tank, kg. The car's mass is Mass plus the air left in it, so
+        /// Mass is the car with an empty tank.</summary>
+        public float TankAirKg;
+        /// <summary>Effective exhaust speed of the cold gas thrusters, m/s: specific impulse
+        /// times g. Air is used at thrust over this.</summary>
+        public float ExhaustSpeedMs = 590f;
+        /// <summary>
+        /// Refill with two or more wheels down, kg/s. The one deliberately unreal number: a real
+        /// compressor needs about 50 kWh and many minutes to put 325 kg of air into 700 bar.
+        /// </summary>
+        public float RefillKgPerS;
+        /// <summary>Flight ceiling above the surface below, m. Lift eases off so the car settles
+        /// under it rather than overshooting.</summary>
+        public float CeilingM;
+
+        public bool HasThrusters => ThrustRearN > 0f || ThrustLiftN > 0f || AttitudeTorqueNm > 0f;
+
         /// <summary>
         /// Front engined rear wheel drive sports car, roughly 420 hp and 1500 kg.
         /// The targets are ordinary published figures for that class and are what
@@ -185,6 +235,89 @@ namespace CarRace.Vehicle
                     (900f, 260f), (2000f, 380f), (3000f, 450f), (4000f, 490f),
                     (5000f, 500f), (6000f, 480f), (7000f, 430f), (7600f, 380f),
                 },
+            };
+        }
+
+        /// <summary>
+        /// The Aether, the imaginary circuit's car: an original design after what Tesla showed of
+        /// its flying Roadster on 15 October 2026 (suction fans that hold it upside down, ten
+        /// cold-gas thrusters on 600 L of air). PLAN_IMAGINARY_CIRCUIT.md gives the source of each
+        /// number. Mass is the car with an empty tank: 1700 kg, and 2025 kg full.
+        ///
+        /// The suspension is stiff because the fan loads it: at full suction on the flat the
+        /// springs carry three times the car's weight. Tyres and brakes are a hypercar's. The
+        /// motors are an engine of about 900 kW through the existing gearbox, which is what the
+        /// drivetrain models; a single speed would need a gearbox the drivetrain does not have.
+        /// </summary>
+        public static CarConfig Aether()
+        {
+            var tyre = new TyreConfig
+            {
+                Mu = 1.20f,
+                LatB = 18f, LatC = 1.30f, LatE = 0.97f,
+                LongB = 12f, LongC = 1.65f, LongE = 0.90f,
+                LoadSensitivity = 0.18f,
+                NominalLoad = 5000f,
+                RelaxationLength = 0.42f,
+                Radius = 0.36f,
+                Inertia = 1.70f,
+                WearEnergy = ReferenceWearEnergy * 1.3f,
+            };
+            const float Dry = 1700f, Air = 325f;
+            return new CarConfig
+            {
+                Name = "Aether",
+                Mass = Dry,
+                FrontWeightBias = 0.45f,
+                Wheelbase = 2.85f,
+                TrackWidth = 1.72f,
+                CgHeight = 0.40f,
+                Inertia = new Vector3(750f, 2900f, 600f),
+                SpringRateFront = 180000f, SpringRateRear = 190000f,
+                DamperBumpFront = 9500f, DamperReboundFront = 14000f,
+                DamperBumpRear = 10000f, DamperReboundRear = 15000f,
+                AntiRollFront = 40000f, AntiRollRear = 34000f,
+                MaxDamperForce = 60000f,
+                SuspensionRestLength = 0.26f, SuspensionTravel = 0.22f,
+                BumpStopRate = 1500000f,
+                TyreFront = tyre,
+                TyreRear = tyre,
+                TorqueCurve = new (float, float)[]
+                {
+                    (900f, 1100f), (3000f, 1150f), (6000f, 1150f), (8000f, 1070f),
+                    (10000f, 860f), (12000f, 700f), (12500f, 650f),
+                },
+                IdleRpm = 900f,
+                RevLimitRpm = 12500f,
+                EngineInertia = 0.12f,
+                EngineBrakingTorque = 90f,
+                GearRatios = new[] { 2.90f, 2.10f, 1.60f, 1.30f, 1.10f, 0.95f },
+                FinalDrive = 4.40f,
+                DrivetrainEfficiency = 0.92f,
+                ShiftTimeSeconds = 0.05f,
+                Drive = DriveLayout.AllWheelDrive,
+                ClutchTorqueCapacity = 1600f,
+                ClutchLockRpm = 1800f,
+                LaunchRpm = 2500f,
+                DiffPreloadTorque = 120f,
+                MaxBrakeTorque = 18000f,
+                BrakeBias = 0.58f,
+                HandbrakeTorque = 4000f,
+                DragCdA = 0.72f,
+                LiftFrontClA = 0.35f,
+                LiftRearClA = 0.55f,
+                MaxSteerAngleDegrees = 32f,
+                SteerFalloffSpeed = 48f,
+                SteerRatePerSecond = 3.4f,
+                FanSuctionN = 2f * (Dry + Air) * Physics.Gravity,
+                FanSealGapM = 0.05f,
+                ThrustRearN = 24000f,
+                ThrustLiftN = 32000f,
+                AttitudeTorqueNm = 8000f,
+                TankAirKg = Air,
+                ExhaustSpeedMs = 590f,
+                RefillKgPerS = 0.04f * Air,
+                CeilingM = 25f,
             };
         }
 

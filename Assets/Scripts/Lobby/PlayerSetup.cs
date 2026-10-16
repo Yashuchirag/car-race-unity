@@ -126,7 +126,7 @@ namespace CarRace.UnityGame
             foreach (var car in cars)
                 if (car.GetComponent<DriverInput>() != null)
                 {
-                    CarDesigns.Apply(car.transform, DesignIndex);
+                    if (!car.OwnBody) CarDesigns.Apply(car.transform, DesignIndex);
                     Paint(car.transform.Find("Body"), Colour);
                 }
                 else taken.Add(BodyColour(car.transform.Find("Body")));

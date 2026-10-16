@@ -1,0 +1,119 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!114 &11400000
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 0}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 40dda700849e8e64e9bcc8ab971043e6, type: 3}
+  m_Name: Aether
+  m_EditorClassIdentifier: Assembly-CSharp::CarRace.UnityGame.CarDefinition
+  carName: Aether
+  mass: 1700
+  frontWeightBias: 0.45
+  wheelbase: 2.85
+  trackWidth: 1.72
+  cgHeight: 0.4
+  inertia: {x: 750, y: 2900, z: 600}
+  springRateFront: 180000
+  springRateRear: 190000
+  damperBumpFront: 9500
+  damperReboundFront: 14000
+  damperBumpRear: 10000
+  damperReboundRear: 15000
+  antiRollFront: 40000
+  antiRollRear: 34000
+  maxDamperForce: 60000
+  rollCentreHeightFront: 0.09
+  rollCentreHeightRear: 0.13
+  suspensionRestLength: 0.26
+  suspensionTravel: 0.22
+  bumpStopRate: 1500000
+  tyreFront:
+    mu: 1.2
+    latB: 18
+    latC: 1.3
+    latE: 0.97
+    longB: 12
+    longC: 1.65
+    longE: 0.9
+    loadSensitivity: 0.18
+    nominalLoad: 5000
+    relaxationLength: 0.42
+    radius: 0.36
+    inertia: 1.7
+    wearEnergy: 24700000
+  tyreRear:
+    mu: 1.2
+    latB: 18
+    latC: 1.3
+    latE: 0.97
+    longB: 12
+    longC: 1.65
+    longE: 0.9
+    loadSensitivity: 0.18
+    nominalLoad: 5000
+    relaxationLength: 0.42
+    radius: 0.36
+    inertia: 1.7
+    wearEnergy: 24700000
+  torqueCurve:
+  - rpm: 900
+    newtonMetres: 1100
+  - rpm: 3000
+    newtonMetres: 1150
+  - rpm: 6000
+    newtonMetres: 1150
+  - rpm: 8000
+    newtonMetres: 1070
+  - rpm: 10000
+    newtonMetres: 860
+  - rpm: 12000
+    newtonMetres: 700
+  - rpm: 12500
+    newtonMetres: 650
+  idleRpm: 900
+  revLimitRpm: 12500
+  engineInertia: 0.12
+  engineBrakingTorque: 90
+  gearRatios:
+  - 2.9
+  - 2.1
+  - 1.6
+  - 1.3
+  - 1.1
+  - 0.95
+  reverseRatio: 3.2
+  finalDrive: 4.4
+  drivetrainEfficiency: 0.92
+  shiftTimeSeconds: 0.05
+  drive: 2
+  clutchTorqueCapacity: 1600
+  clutchLockRpm: 1800
+  launchRpm: 2500
+  diffPreloadTorque: 120
+  diffPowerRamp: 0.35
+  diffCoastRamp: 0.15
+  maxBrakeTorque: 18000
+  brakeBias: 0.58
+  handbrakeTorque: 4000
+  dragCdA: 0.72
+  liftFrontClA: 0.35
+  liftRearClA: 0.55
+  maxSteerAngleDegrees: 32
+  steerFalloffSpeed: 48
+  steerRatePerSecond: 3.4
+  fanSuctionN: 39730.5
+  fanSealGapM: 0.05
+  thrustRearN: 24000
+  thrustLiftN: 32000
+  attitudeTorqueNm: 8000
+  attitudeLeverM: 1.5
+  tankAirKg: 325
+  exhaustSpeedMs: 590
+  refillKgPerS: 13
+  ceilingM: 25

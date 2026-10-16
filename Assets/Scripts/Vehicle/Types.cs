@@ -11,6 +11,17 @@ namespace CarRace.Vehicle
         public float Handbrake;  // 0..1
         public bool Clutch;      // true disengages drive
 
+        // The flying car's systems (CarConfig.Aether). A car without them ignores these.
+        public float Fan;        // 0..1, share of the underbody fan's full suction
+        public float Boost;      // 0..1, rear thrusters
+        public float Lift;       // 0..1, lift thrusters; the ceiling eases them off
+
+        /// <summary>
+        /// Attitude thrusters in the air, -1..1: nose up, nose right, roll right. Read only with
+        /// the flight assist off; with it on, the assist levels the car and Steer turns it.
+        /// </summary>
+        public float AirPitch, AirYaw, AirRoll;
+
         public static VehicleInputs Coasting => new VehicleInputs();
     }
 
