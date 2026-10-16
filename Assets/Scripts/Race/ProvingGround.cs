@@ -47,6 +47,8 @@ namespace CarRace.UnityGame
             _driver = new PathDriver3D(_road) { Pace = autopilotPace };
             _last = new VehicleInputs { Fan = 1f };
             car.Autopilot = Drive;
+            var timer = car.GetComponent<LapTimer>();
+            if (timer != null) timer.RecordsBest = false;
             _lastIndex = car.RoadIndex;
             _lapsWanted = int.TryParse(Flag("-autopilotLaps"), out int laps) ? laps : 0;
             _shotFolder = Flag("-shots");

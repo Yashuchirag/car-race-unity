@@ -28,6 +28,11 @@ namespace CarRace.UnityGame
 
         CarController _car;
         Texture2D _tachometer, _speedometer;
+        // The dials' scales: MaxRpm and MaxKph, unless the car revs past MaxRpm, as the Aether does
+        // to 12,500. Then the rev counter reaches the next thousand above its limit, figures every
+        // two, and the speedometer the next 80 km/h above its top speed in top gear, figures every 80.
+        float _maxRpm = MaxRpm, _redlineRpm = RedlineRpm, _rpmStep = 1000f, _maxKph = MaxKph, _kphStep = 40f;
+        bool _scaled;
         int _facePixels;
         GUIStyle _big, _small, _tick;
 
@@ -92,6 +97,7 @@ namespace CarRace.UnityGame
             // also sends, which cost as much and draw nothing.
             if (Event.current.type != EventType.Repaint) return;
             if (Hud.Hidden || _car == null || _car.Sim == null) return;
+            if (!_scaled) Scale();
             int size = Mathf.RoundToInt(Hud.Px(DiameterPx));
             if (size != _facePixels) BuildFaces(size);
 
@@ -120,8 +126,8 @@ namespace CarRace.UnityGame
                 Tyres(new Rect(tacho.x - margin - panelWidth, tacho.center.y - panelHeight * 0.5f, panelWidth, panelHeight));
             }
             GUI.DrawTexture(tacho, _tachometer);
-            Figures(tacho, MaxRpm, 1000f, v => (v / 1000f).ToString("0"));
-            Needle(tacho, drivetrain.EngineRpm / MaxRpm);
+            Figures(tacho, _maxRpm, _rpmStep, v => (v / 1000f).ToString("0"));
+            Needle(tacho, drivetrain.EngineRpm / _maxRpm);
             string gear = drivetrain.Gear switch { -1 => "R", 0 => "N", _ => drivetrain.Gear.ToString() };
             _big.normal.textColor = drivetrain.EngineRpm >= limit * ShiftLightShare ? new Color(1f, 0.25f, 0.2f) : Color.white;
             GUI.Label(Centred(tacho, Hud.Px(26f), Hud.Px(48f)), gear, _big);
@@ -129,11 +135,25 @@ namespace CarRace.UnityGame
 
             // Speedometer: the speed in figures below the centre.
             GUI.DrawTexture(speedo, _speedometer);
-            Figures(speedo, MaxKph, 40f, v => v.ToString("0"));
-            Needle(speedo, _car.SpeedKph / MaxKph);
+            Figures(speedo, _maxKph, _kphStep, v => v.ToString("0"));
+            Needle(speedo, _car.SpeedKph / _maxKph);
             _big.normal.textColor = Color.white;
             GUI.Label(Centred(speedo, Hud.Px(26f), Hud.Px(48f)), _car.SpeedKph.ToString("0"), _big);
             GUI.Label(Centred(speedo, Hud.Px(56f), Hud.Px(18f)), "km/h", _small);
+        }
+
+        void Scale()
+        {
+            _scaled = true;
+            var config = _car.Sim.Config;
+            if (config.RevLimitRpm <= MaxRpm) return;
+            _maxRpm = Mathf.Ceil(config.RevLimitRpm / 1000f) * 1000f;
+            _redlineRpm = _maxRpm - 1000f;
+            _rpmStep = 2000f;
+            float top = config.RevLimitRpm * CarRace.Vehicle.Physics.RpmToRadPerSec
+                      / (config.GearRatios[config.GearRatios.Length - 1] * config.FinalDrive) * config.TyreRear.Radius * 3.6f;
+            _kphStep = 80f;
+            _maxKph = Mathf.Max(MaxKph, Mathf.Ceil(top / _kphStep) * _kphStep);
         }
 
         static Rect Centred(Rect dial, float below, float height)
@@ -174,8 +194,8 @@ namespace CarRace.UnityGame
             _facePixels = size;
             if (_tachometer != null) Destroy(_tachometer);
             if (_speedometer != null) Destroy(_speedometer);
-            _tachometer = Face(size, MaxRpm, 1000f, 500f, RedlineRpm);
-            _speedometer = Face(size, MaxKph, 40f, 20f, float.MaxValue);
+            _tachometer = Face(size, _maxRpm, _rpmStep, _rpmStep * 0.5f, _redlineRpm);
+            _speedometer = Face(size, _maxKph, _kphStep, _kphStep * 0.5f, float.MaxValue);
         }
 
         /// <summary>

@@ -14,14 +14,17 @@ namespace CarRace.UnityGame
     {
         public EngineSynth Engine;
         public TyreSynth Tyres;
-        public float EngineLevel = 1f, TyreLevel = 1f;
+        /// <summary>The fan and thrusters, on a car that has them (the Aether); null on the rest.</summary>
+        public ThrusterSynth Thrusters;
+        public float EngineLevel = 1f, TyreLevel = 1f, ThrusterLevel = 1f;
 
         /// <summary>Set by the trailer, which renders slower than real time and so takes each
         /// voice's samples itself, in step with its frames (Next); the speakers stay silent.</summary>
         public static bool Offline;
 
         /// <summary>The voice's next sample, before Unity places it in the world.</summary>
-        public float Next() => Engine == null || Tyres == null ? 0f : Engine.Next() * EngineLevel + Tyres.Next() * TyreLevel;
+        public float Next() => Engine == null || Tyres == null ? 0f
+            : Engine.Next() * EngineLevel + Tyres.Next() * TyreLevel + (Thrusters != null ? Thrusters.Next() * ThrusterLevel : 0f);
 
         void OnAudioFilterRead(float[] data, int channels)
         {
@@ -32,10 +35,12 @@ namespace CarRace.UnityGame
             }
             EngineSynth engine = Engine;
             TyreSynth tyres = Tyres;
+            ThrusterSynth thrusters = Thrusters;
             if (engine == null || tyres == null) return;
             for (int i = 0; i < data.Length; i += channels)
             {
                 float s = engine.Next() * EngineLevel + tyres.Next() * TyreLevel;
+                if (thrusters != null) s += thrusters.Next() * ThrusterLevel;
                 for (int c = 0; c < channels; c++) data[i + c] *= s;
             }
         }

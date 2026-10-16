@@ -34,6 +34,8 @@ namespace CarRace.UnityGame.EditorTools
         const string LineMaterialPath = "Assets/Materials/RoadLine.mat";
         const string TubeMaterialPath = "Assets/Materials/ProvingTube.mat";
         const string GroundMaterialPath = "Assets/Materials/Grass.mat";
+        const string VapourMaterialPath = "Assets/Materials/ThrusterVapour.mat";
+        const string ParticleTemplatePath = "Packages/com.unity.render-pipelines.universal/Runtime/Materials/ParticlesUnlit.mat";
 
         const float ThicknessM = 0.4f;          // the layout's tube clearance is 0.45
         const int AcrossStrips = 8;             // the road's top across its width
@@ -149,6 +151,9 @@ namespace CarRace.UnityGame.EditorTools
             var box = car.GetComponent<BoxCollider>();
             box.center = new Vector3(0f, 0.35f, 0.1f);
             box.size = new Vector3(1.9f, 0.7f, 3.8f);
+            var plumes = new SerializedObject(car.AddComponent<ThrusterPlumes>());
+            plumes.FindProperty("vapour").objectReferenceValue = EnsureVapour();
+            plumes.ApplyModifiedPropertiesWithoutUndo();
             var driver = new SerializedObject(car.GetComponent<DriverInput>());
             // The steering assist asks for a turn rate from the grip the car holds; the fan
             // presses the Aether down at twice its weight, and it holds about 2 g on the flat.
@@ -202,6 +207,20 @@ namespace CarRace.UnityGame.EditorTools
             Debug.Log($"{file.name} built at {ScenePath}: {file.length_m:0} m, {walls * file.sample_spacing_m:0} m on a wall, " +
                       $"{inverted * file.sample_spacing_m:0} m upside down, {rings} tube rings, {pitCells} pit cells under the gap. " +
                       "Press Play; -autopilot drives it.");
+        }
+
+        /// <summary>The thrusters' vapour: URP's particle material, soft and see-through, a
+        /// little blue.</summary>
+        static Material EnsureVapour()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(VapourMaterialPath);
+            if (material != null) return material;
+            var template = AssetDatabase.LoadAssetAtPath<Material>(ParticleTemplatePath);
+            if (template == null) throw new FileNotFoundException($"{ParticleTemplatePath} is missing: is URP installed?");
+            material = new Material(template) { name = "ThrusterVapour" };
+            material.SetColor("_BaseColor", new Color(0.95f, 0.97f, 1f, 0.6f));
+            AssetDatabase.CreateAsset(material, VapourMaterialPath);
+            return material;
         }
 
         /// <summary>The harness's Aether, number for number, written over the asset at every

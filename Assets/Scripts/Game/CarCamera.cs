@@ -11,6 +11,12 @@ namespace CarRace.UnityGame
     /// a slide is invisible, because the car and the camera slide together. Lagging the
     /// rig and aiming it down the velocity vector is what makes oversteer readable, and
     /// being able to catch a slide is the whole exercise.
+    ///
+    /// On an authored 3D layout (PLAN_IMAGINARY_CIRCUIT.md) the chase camera rolls with the
+    /// road: while the car has wheels on it the camera's up eases to the car's, so a wall or a
+    /// ceiling stays the floor of the picture, and in the air it eases back to the world's.
+    /// Settings has a level horizon instead (LevelHorizon), for anyone the roll makes queasy.
+    /// On a circuit nothing rolls: the chase camera there is the one it always was.
     /// </summary>
     public sealed class CarCamera : MonoBehaviour
     {
@@ -42,6 +48,10 @@ namespace CarRace.UnityGame
                  "the pumping a nonlinear curve gives on corner exit.")]
         [SerializeField] float fovGainAtTopSpeed = 8f;
 
+        [Header("On walls and upside down")]
+        [Tooltip("Seconds for the chase camera's up to follow the car's on the road, and the world's in the air.")]
+        [SerializeField, Range(0.05f, 1f)] float rollLag = 0.25f;
+
         [Header("Speed feel")]
         [Tooltip("Road shake starts at this speed, m/s, and grows to shakeAtTopSpeed at 300 km/h.")]
         [SerializeField] float shakeFromSpeed = 100f / 3.6f;
@@ -53,6 +63,30 @@ namespace CarRace.UnityGame
         Transform _cockpit;   // the car's driver's eye, when its design has a cabin
         Vector3 _rigPosition;
         float _yaw;   // smoothed heading, radians about the vertical axis
+        CarController _car;
+        Vector3 _up = Vector3.up, _heading = Vector3.forward;   // the rolling chase's up and smoothed heading
+
+        const string LevelHorizonKey = "CameraLevelHorizon";
+        static int _levelHorizon = -1;
+
+        /// <summary>From Settings: on walls and upside down the camera keeps the world's up, as on
+        /// a circuit, instead of rolling with the road.</summary>
+        public static bool LevelHorizon
+        {
+            get
+            {
+                if (_levelHorizon < 0) _levelHorizon = PlayerPrefs.GetInt(LevelHorizonKey, 0);
+                return _levelHorizon == 1;
+            }
+            set
+            {
+                _levelHorizon = value ? 1 : 0;
+                PlayerPrefs.SetInt(LevelHorizonKey, _levelHorizon);
+                PlayerPrefs.Save();
+            }
+        }
+
+        bool Rolls => _car != null && _car.RoadIndex >= 0 && !LevelHorizon;
 
         void Awake()
         {
@@ -64,6 +98,7 @@ namespace CarRace.UnityGame
                 return;
             }
             if (targetBody == null) targetBody = target.GetComponent<Rigidbody>();
+            _car = target.GetComponent<CarController>();
             _cockpit = target.Find(CockpitName);
 
             // -cameraView Cockpit (or Hood, Chase) starts in that view, for screenshots.
@@ -73,6 +108,7 @@ namespace CarRace.UnityGame
 
             _rigPosition = target.TransformPoint(chaseOffset);
             _yaw = YawOf(target.forward);
+            _heading = target.forward;
         }
 
         /// <summary>Straight to its place behind the car, without easing there: after another
@@ -82,6 +118,8 @@ namespace CarRace.UnityGame
             if (target == null) return;
             _rigPosition = target.TransformPoint(chaseOffset);
             _yaw = YawOf(target.forward);
+            _up = Rolls ? target.up : Vector3.up;
+            _heading = target.forward;
         }
 
         void Update()
@@ -97,7 +135,8 @@ namespace CarRace.UnityGame
             Vector3 velocity = targetBody != null ? targetBody.linearVelocity : Vector3.zero;
             float speed = velocity.magnitude;
 
-            if (view == View.Chase) FollowChase(velocity, speed);
+            if (view == View.Chase && Rolls) FollowRolling(velocity, speed);
+            else if (view == View.Chase) FollowChase(velocity, speed);
             else MountRigidly();
             transform.position += Shake(speed);
 
@@ -144,6 +183,57 @@ namespace CarRace.UnityGame
             float facing = YawOf(target.forward);
             float aimYaw = facing + Wrap(_yaw - facing) * lookIntoCorner;
             transform.rotation = Quaternion.LookRotation(new Vector3(MathF.Sin(aimYaw), 0f, MathF.Cos(aimYaw)), Vector3.up);
+        }
+
+        /// <summary>
+        /// The chase camera on a 3D layout: FollowChase about the camera's own up rather than the
+        /// world's. Its up eases to the car's while two wheels are on the road and to the world's
+        /// in the air; turned all the way over, as leaving the Curl upside down, it rolls about
+        /// the line of sight, the way the car's own half roll goes.
+        /// </summary>
+        void FollowRolling(Vector3 velocity, float speed)
+        {
+            int grounded = 0;
+            foreach (var wheel in _car.Sim.Wheels) if (wheel.Grounded) grounded++;
+            Vector3 wantUp = grounded >= 2 ? target.up : Vector3.up;
+            _up = Turn(_up, wantUp, 1f - Mathf.Exp(-Time.deltaTime / rollLag), transform.forward);
+
+            Vector3 heading = speed > 1.5f && Vector3.Dot(velocity, target.forward) > 0f ? velocity : target.forward;
+            heading = Flatten(heading, _up, _heading);
+            _heading = Flatten(_heading, _up, heading);
+            float follow = 1f - Mathf.Exp(-Time.deltaTime / followLag);
+            _heading = Turn(_heading, heading, follow, _up);
+
+            float along = Vector3.Dot(velocity, _heading);
+            Vector3 anchor = target.position
+                           + _heading * (chaseOffset.z + along * followLag)
+                           + _up * chaseOffset.y
+                           + target.right * chaseOffset.x;
+            _rigPosition = Vector3.Lerp(_rigPosition, anchor, follow);
+            transform.position = _rigPosition;
+
+            Vector3 facing = Flatten(target.forward, _up, _heading);
+            transform.rotation = Quaternion.LookRotation(Turn(facing, _heading, lookIntoCorner, _up), _up);
+        }
+
+        /// <summary><paramref name="v"/> in the plane square to <paramref name="up"/>, or the
+        /// fallback there when v lies along up.</summary>
+        static Vector3 Flatten(Vector3 v, Vector3 up, Vector3 fallback)
+        {
+            Vector3 flat = v - up * Vector3.Dot(v, up);
+            if (flat.sqrMagnitude > 1e-6f) return flat.normalized;
+            return (fallback - up * Vector3.Dot(fallback, up)).normalized;
+        }
+
+        /// <summary><paramref name="from"/> turned by <paramref name="share"/> of the angle to
+        /// <paramref name="to"/>; when the two point opposite ways, about <paramref name="axis"/>.</summary>
+        static Vector3 Turn(Vector3 from, Vector3 to, float share, Vector3 axis)
+        {
+            float angle = Vector3.Angle(from, to);
+            if (angle < 1e-3f) return to;
+            Vector3 about = Vector3.Cross(from, to);
+            if (about.sqrMagnitude < 1e-8f) about = axis;
+            return Quaternion.AngleAxis(angle * share, about.normalized) * from;
         }
 
         /// <summary>A fine shake from the road above shakeFromSpeed, growing with the square

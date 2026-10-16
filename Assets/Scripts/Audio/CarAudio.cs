@@ -20,6 +20,8 @@ namespace CarRace.UnityGame
     ///   Knocks: a hit on anything but the ground (a steep contact normal), at a volume set
     ///   by the impulse; a hard one is a body thud with a panel crunch over it, a light one a
     ///   tap. Sliding along something is a scrape for as long as it lasts.
+    ///   Fan and thrusters, on a car that has them (ThrusterSynth): each jet as loud as its
+    ///   thrust, the fan's whine from its setting and how well the skirts seal.
     ///
     /// Added to every car by RaceDirector.
     /// </summary>
@@ -67,6 +69,12 @@ namespace CarRace.UnityGame
             _voice.Tyres = new TyreSynth(rate, seed * 7u) { Wind = _player ? 1f : 0f };
             _voice.EngineLevel = 0.6f;
             _voice.TyreLevel = _player ? 0.7f : 0.55f;
+            CarConfig config = _car.Sim?.Config;
+            if (config != null && (config.HasThrusters || config.FanSuctionN > 0f))
+            {
+                _voice.Thrusters = new ThrusterSynth(rate, seed * 13u);
+                _voice.ThrusterLevel = _player ? 0.7f : 0.6f;
+            }
             source.Play();
 
             _knocks = gameObject.AddComponent<AudioSource>();
@@ -135,6 +143,19 @@ namespace CarRace.UnityGame
             _scrapeSeen -= dt;
             if (_scrapeSeen <= 0f) _scrapeMs = 0f;
             _knockCooldown -= dt;
+
+            ThrusterSynth thrusters = _voice.Thrusters;
+            if (thrusters != null)
+            {
+                CarConfig config = sim.Config;
+                thrusters.Boost = config.ThrustRearN > 0f ? sim.RearThrust / config.ThrustRearN : 0f;
+                thrusters.Lift = config.ThrustLiftN > 0f ? sim.LiftThrust / config.ThrustLiftN : 0f;
+                Vector3 torque = Bridge.ToUnity(sim.AttitudeTorque);
+                thrusters.Attitude = config.AttitudeTorqueNm > 0f
+                    ? (Mathf.Abs(torque.x) + Mathf.Abs(torque.y) + Mathf.Abs(torque.z)) / config.AttitudeTorqueNm : 0f;
+                thrusters.Fan = _car.LastInputs.Fan;
+                thrusters.Seal = sim.FanSeal;
+            }
 
             TyreSynth tyres = _voice.Tyres;
             tyres.SpeedMs = _body.linearVelocity.magnitude;

@@ -61,6 +61,7 @@ namespace CarRace.UnityGame
         }
 
         static SettingsMenu _instance;
+        static readonly string[] HorizonNames = { "Rolls with the road", "Level horizon" };
 
         /// <summary>Opens the settings, or closes them: Esc, or the lobby's SETTINGS button.</summary>
         public static void Open() { if (_instance != null && !_instance._open) _instance.Toggle(); }
@@ -104,7 +105,7 @@ namespace CarRace.UnityGame
 
             // Restart and back to the lobby from a race, when the build has one.
             bool lobby = InRace;
-            float width = Hud.Px(560f), height = Hud.Px(lobby ? 470f : 400f);
+            float width = Hud.Px(560f), height = Hud.Px(lobby ? 560f : 490f);
             var panel = new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
             GUI.Box(panel, GUIContent.none);
             GUI.Box(panel, GUIContent.none);   // twice: one box is too faint to read over
@@ -135,6 +136,19 @@ namespace CarRace.UnityGame
                 DisplaySettings.Apply(chosen, save: true);
             }
             y += Hud.Px(96f);
+
+            // On the imaginary circuit's walls and upside down: a camera that rolls with the
+            // road, or a level horizon for anyone the roll makes queasy (CarCamera).
+            GUI.Label(new Rect(panel.x, y, width, Hud.Px(28f)), "Camera on walls and upside down", _text);
+            y += Hud.Px(34f);
+            int horizon = GUI.SelectionGrid(new Rect(panel.x + Hud.Px(20f), y, gridWidth, Hud.Px(40f)),
+                                            CarCamera.LevelHorizon ? 1 : 0, HorizonNames, 2, _button);
+            if (horizon != (CarCamera.LevelHorizon ? 1 : 0))
+            {
+                GameAudio.Select();
+                CarCamera.LevelHorizon = horizon == 1;
+            }
+            y += Hud.Px(56f);
 
             GUI.Label(new Rect(panel.x, y, width, Hud.Px(28f)),
                       $"Running at {1f / Mathf.Max(_smoothedFrame, 1e-4f):0} fps        Esc: resume", _text);

@@ -67,6 +67,10 @@ namespace CarRace.UnityGame
 
         string BestKey => $"CarRace.BestLap.{track.trackName}";
 
+        /// <summary>Whether a quicker lap is kept as the best between sessions. Off while the
+        /// proving ground's autopilot drives, whose laps are not the player's.</summary>
+        public bool RecordsBest { get; set; } = true;
+
         void Start()
         {
             if (car == null || track == null || track.centre.Length < 3) { enabled = false; return; }
@@ -185,7 +189,7 @@ namespace CarRace.UnityGame
             _lastLapInvalid = invalid;
             _laps++;
             Debug.Log($"LAP {_laps} t {Time.timeSinceLevelLoad:0.00} {Format(lap)} {(invalid ? "INVALID" : "valid")}, {Offences} offences so far");
-            if (!invalid && (_bestLap < 0f || lap < _bestLap))
+            if (RecordsBest && !invalid && (_bestLap < 0f || lap < _bestLap))
             {
                 _banner = $"NEW BEST LAP   {Format(lap)}";
                 _bannerUntil = _clock + BannerSeconds;
