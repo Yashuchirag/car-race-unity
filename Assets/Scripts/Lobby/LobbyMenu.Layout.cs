@@ -30,6 +30,8 @@ namespace CarRace.UnityGame
         const float SlideSeconds = 0.3f;
 
         Tab _tab = Tab.Race;
+        float _paintAskedAt = -100f;   // when the foot bar's car was clicked, for the PAINT section's glow
+        const float PaintGlowSeconds = 1.6f;
         float _tabChangedAt = -10f;
         float _underlineX = -1f, _underlineWidth;
         bool _menuHidden;
@@ -405,7 +407,15 @@ namespace CarRace.UnityGame
             }
             y += Hud.Px(62f);
 
-            // Paint: the palette, then any colour.
+            // Paint: the palette, then any colour. Reached from the foot bar's car, it glows for a
+            // moment so the eye finds it.
+            float asked = 1f - Mathf.Clamp01((Time.unscaledTime - _paintAskedAt) / PaintGlowSeconds);
+            if (asked > 0f)
+            {
+                float paintHeight = Hud.Px(34f) + (area.width - (PlayerSetup.Colours.Length - 1) * gap) / PlayerSetup.Colours.Length + Hud.Px(14f) + 3f * Hud.Px(30f) + Hud.Px(6f);
+                Hud.Rounded(new Rect(area.x - Hud.Px(10f), y - Hud.Px(6f), area.width + Hud.Px(20f), paintHeight),
+                            new Color(Accent.r, Accent.g, Accent.b, 0.28f * asked * (0.6f + 0.4f * Mathf.Cos(asked * 12f))));
+            }
             Section(area, ref y, "PAINT", PlayerSetup.ColourName.ToUpperInvariant());
             int count = PlayerSetup.Colours.Length;
             float size = (area.width - (count - 1) * gap) / count;
@@ -654,15 +664,40 @@ namespace CarRace.UnityGame
                           $"{laps} {(laps == 1 ? "LAP" : "LAPS")}  ·  {entry.lengthKm:0.0} KM  ·  {entry.theme.ToUpperInvariant()}", _caption);
             }
 
-            // The car.
+            // The car: a button to the GARAGE tab's paint, lit as the mouse comes over it.
             float carX = bar.x + Mathf.Max(Hud.Px(560f), bar.width * 0.36f);
             float dot = Hud.Px(40f);
+            var carButton = new Rect(carX - Hud.Px(12f), bar.y + Hud.Px(10f), Hud.Px(400f), bar.height - Hud.Px(20f));
+            bool overCar = carButton.Contains(Event.current.mousePosition);
+            float carGlow = Glow("footcar", carButton, overCar);
+            if (carGlow > 0f) Hud.Rounded(carButton, new Color(1f, 1f, 1f, 0.1f * carGlow));
             Hud.Rounded(new Rect(carX - Hud.Px(2f), bar.center.y - dot / 2f - Hud.Px(2f), dot + Hud.Px(4f), dot + Hud.Px(4f)), new Color(1f, 1f, 1f, 0.5f));
             Hud.Rounded(new Rect(carX, bar.center.y - dot / 2f, dot, dot), PlayerSetup.Colour);
             string body = CarDesigns.Count > 0 ? CarDesigns.NameOf(PlayerSetup.DesignIndex) : "Car";
             GUI.Label(new Rect(carX + dot + Hud.Px(14f), bar.y + Hud.Px(16f), Hud.Px(360f), Hud.Px(34f)), body, _big);
             GUI.Label(new Rect(carX + dot + Hud.Px(14f), bar.y + Hud.Px(52f), Hud.Px(360f), Hud.Px(24f)),
                       PlayerSetup.ColourName.ToUpperInvariant(), _caption);
+            if (carGlow > 0f)
+            {
+                Color was = _caption.normal.textColor;
+                _caption.normal.textColor = new Color(1f, 1f, 1f, 0.85f * carGlow);
+                _caption.alignment = TextAnchor.MiddleRight;
+                GUI.Label(new Rect(carButton.x, carButton.y, carButton.width - Hud.Px(14f), carButton.height), "CHANGE PAINT  ›", _caption);
+                _caption.alignment = TextAnchor.MiddleLeft;
+                _caption.normal.textColor = was;
+            }
+            _hover.Watch(carButton);
+            if (GUI.Button(carButton, GUIContent.none, GUIStyle.none))
+            {
+                GameAudio.Select();
+                if (_tab != Tab.Garage)
+                {
+                    _tab = Tab.Garage;
+                    _tabChangedAt = Time.unscaledTime;
+                }
+                _paintAskedAt = Time.unscaledTime;
+                GUIUtility.keyboardControl = 0;
+            }
 
             // PLAY.
             var play = new Rect(bar.xMax - pad - Hud.Px(380f), bar.y + Hud.Px(14f), Hud.Px(380f), bar.height - Hud.Px(28f));
