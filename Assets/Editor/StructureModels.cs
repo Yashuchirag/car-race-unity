@@ -457,23 +457,27 @@ namespace CarRace.UnityGame.EditorTools
             }
         }
 
-        /// <summary>A surface that gives light, day or night: a strip light, a screen.</summary>
+        /// <summary>A surface that gives light, day or night: a strip light, a screen. Flagged
+        /// emissive, as the night facades are: URP keeps _EMISSION only on a material whose GI
+        /// flags say it gives light, and takes it off any other whenever it checks the material
+        /// (a reimport, the inspector). With no realtime GI in these scenes the flag costs nothing.</summary>
         static Material Lamp(string name, Color colour, float intensity)
         {
             Material m = Flat(name, colour, 0.5f);
             m.SetColor("_EmissionColor", colour * intensity);
             m.EnableKeyword("_EMISSION");
-            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             return m;
         }
 
-        /// <summary>A neon strip: dark by day, glowing past white into bloom at night.</summary>
+        /// <summary>A neon strip: dark by day, glowing past white into bloom at night. Flagged
+        /// emissive for URP's sake, as Lamp's are.</summary>
         static Material Neon(string name, Color colour)
         {
             Material m = Flat(name, colour * 0.3f, 0.6f);
             m.SetColor("_EmissionColor", colour * 4f);
             m.EnableKeyword("_EMISSION");
-            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            m.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             return m;
         }
 

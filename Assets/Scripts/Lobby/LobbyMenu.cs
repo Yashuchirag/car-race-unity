@@ -43,6 +43,7 @@ namespace CarRace.UnityGame
         static readonly Color Row = new Color(1f, 1f, 1f, 0.08f);
         static readonly Color Divider = new Color(1f, 1f, 1f, 0.14f);
         GlassBackdrop _backdrop;
+        Material _glass;        // a copy of glass to draw with: Glass() sets its colours for every panel, which the editor would save into the asset
         static readonly Color ReadyColour = new Color(0.12f, 0.6f, 0.28f);
         static readonly Color ReadyLight = new Color(0.2f, 0.72f, 0.36f);
 
@@ -107,13 +108,18 @@ namespace CarRace.UnityGame
             foreach (var texture in _previews.Values) Destroy(texture);
             foreach (var texture in _icons.Values) Destroy(texture);
             foreach (var texture in new[] { _hueBar, _saturationBar, _brightnessBar }) if (texture != null) Destroy(texture);
+            if (_glass != null) Destroy(_glass);
         }
 
         void Start()
         {
             string[] args = Environment.GetCommandLineArgs();
             if (Array.IndexOf(args, "-benchmark") >= 0) { Play(); return; }
-            if (glass != null && Camera.main != null) _backdrop = Camera.main.gameObject.AddComponent<GlassBackdrop>();
+            if (glass != null && Camera.main != null)
+            {
+                _glass = new Material(glass);
+                _backdrop = Camera.main.gameObject.AddComponent<GlassBackdrop>();
+            }
             CarDesigns.Apply(displayCar, PlayerSetup.DesignIndex);
             StartLayout(args);
             PlayerSetup.Paint(displayCar != null ? displayCar.Find("Body") : null, PlayerSetup.Colour);
@@ -533,13 +539,13 @@ namespace CarRace.UnityGame
         {
             if (Event.current.type != EventType.Repaint) return;
             Texture blurred = _backdrop != null ? _backdrop.Blurred : null;
-            if (glass == null || blurred == null) { Hud.Rounded(rect, Panel); return; }
-            glass.SetVector("_Rect", new Vector4(rect.x, rect.y, rect.width, rect.height));
-            glass.SetVector("_Screen", new Vector4(Screen.width, Screen.height, Hud.Px(16f), Mathf.Max(1f, Hud.Px(1.3f))));
-            glass.SetColor("_Tint", tint);
-            glass.SetColor("_Edge", new Color(1f, 1f, 1f, 0.28f));
-            glass.SetFloat("_Sheen", 0.07f);
-            Graphics.DrawTexture(rect, blurred, glass);
+            if (_glass == null || blurred == null) { Hud.Rounded(rect, Panel); return; }
+            _glass.SetVector("_Rect", new Vector4(rect.x, rect.y, rect.width, rect.height));
+            _glass.SetVector("_Screen", new Vector4(Screen.width, Screen.height, Hud.Px(16f), Mathf.Max(1f, Hud.Px(1.3f))));
+            _glass.SetColor("_Tint", tint);
+            _glass.SetColor("_Edge", new Color(1f, 1f, 1f, 0.28f));
+            _glass.SetFloat("_Sheen", 0.07f);
+            Graphics.DrawTexture(rect, blurred, _glass);
         }
 
         void Styles()

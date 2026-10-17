@@ -31,7 +31,7 @@ namespace CarRace.UnityGame.EditorTools
             public int SettingIndex(string name) => Array.IndexOf(Settings, name);
         }
 
-        const float TerrainMarginM = 1500f, TerrainBaseY = -60f, TerrainHeightM = 400f;
+        const float TerrainMarginM = 1500f, TerrainBaseY = -60f, TerrainHeightM = 500f;
         const int TerrainResolution = 2049, AlphamapResolution = 1024;
         const float FlatBeyondM = 3f, BlendM = 25f, CellM = 40f;
         const float RoadOnGroundBelowM = 4f;          // road this close to the ground lies on it
@@ -49,6 +49,8 @@ namespace CarRace.UnityGame.EditorTools
 
         internal static void Dress(GameObject root, View v, string groundPath, PhysicsMaterial grass)
         {
+            // The Fjord's land follows its road, so its shape is read off the layout first.
+            _fjord = v.SettingIndex("Fjord") >= 0 ? new FjordField(v, v.SettingIndex("Fjord")) : null;
             Terrain terrain = Ground(root, v, groundPath, grass);
             var growth = new SceneryBuilder.Growth(terrain);
             var dark = new List<Vector2Int>();
@@ -56,6 +58,7 @@ namespace CarRace.UnityGame.EditorTools
             if (v.SettingIndex("Glass City") >= 0) GlassCity(root, v, v.SettingIndex("Glass City"), growth);
             if (v.SettingIndex("Neon Tube") >= 0) NeonTube(root, v, v.SettingIndex("Neon Tube"), dark);
             if (v.SettingIndex("Underwater Tube") >= 0) UnderwaterTube(root, v, v.SettingIndex("Underwater Tube"));
+            if (_fjord != null) Fjord(root, v, v.SettingIndex("Fjord"), growth);
             growth.Commit();
             SetUpUnderground(root, v, terrain, dark);
         }
@@ -134,15 +137,18 @@ namespace CarRace.UnityGame.EditorTools
         // ------------------------------------------------------------------ ground
 
         /// <summary>Height of the land before the road is laid on it: flat, but for the Spaceport's
-        /// bay, the Neon Tube's ridge and the Underwater Tube's lake in its ring of hills.</summary>
+        /// bay, the Neon Tube's ridge, the Underwater Tube's lake in its ring of hills and the
+        /// Fjord's water between its walls.</summary>
         static float Land(float x, float z)
         {
             if (InLake(x, z)) return LakeBed(x, z);
+            float fjord = FjordLand(x, z, out bool water);
+            if (water) return fjord;
             float bay = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(BayWestM - 200f, BayWestM, x));
             float seaward = ShoreLine(x) - z;
             float sea = Mathf.Lerp(0.3f, SeabedY, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-20f, 140f, seaward)));
             return Mathf.Lerp(0f, Mathf.Min(0f, sea), bay * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-60f, 0f, seaward)))
-                   + Mathf.Max(Ridge(x, z), LakeHills(x, z));
+                   + Mathf.Max(Mathf.Max(Ridge(x, z), LakeHills(x, z)), fjord);
         }
 
         static float ShoreLine(float x) => ShoreZ + 30f * Mathf.Sin(x / 240f);
@@ -218,7 +224,7 @@ namespace CarRace.UnityGame.EditorTools
                         }
                     }
                 }
-                h = Mathf.Lerp(h, roadHeight, bestWeight);
+                h = Mathf.Lerp(h, roadHeight, bestWeight) - FjordWallSink(x, z);
                 if (floor < float.MaxValue) h = Mathf.Min(h, floor);
                 // Nothing between a buried tunnel's floor and a metre over its roof: near its mouth,
                 // where the hill is lower than that, the tunnel stands in a cutting.
@@ -486,6 +492,14 @@ namespace CarRace.UnityGame.EditorTools
                 float rock = maps[j, i, GrassLayer] * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RockFromDeg, RockFullDeg, steep));
                 maps[j, i, GrassLayer] -= rock;
                 maps[j, i, RockLayer] += rock;
+                // The Fjord's walls, rock from a gentler slope up high: on a wall the steepness
+                // read off the coarser alphamap flickers, and grass and rock striped it.
+                if (_fjord != null && FjordLand(x, z, out bool underWater) > 40f && !underWater)
+                {
+                    float wall = maps[j, i, GrassLayer] * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(16f, 26f, steep));
+                    maps[j, i, GrassLayer] -= wall;
+                    maps[j, i, RockLayer] += wall;
+                }
             }
             data.SetAlphamaps(0, 0, maps);
         }
@@ -1593,19 +1607,19 @@ namespace CarRace.UnityGame.EditorTools
 
         /// <summary>A shaft of light: white, see-through, soft at its sides, strongest at its head
         /// and gone by its foot, drawn from both sides.</summary>
-        static Material EnsureShaft()
+        static Material EnsureShaft() => SeeThrough(ShaftMaterialPath, "LightShaft", 32, 128, new Color(0.85f, 0.97f, 1f, 0.5f),
+            (u, w) => Mathf.Pow(Mathf.Sin(Mathf.PI * u), 1.5f) * Mathf.Pow(1f - w, 1.5f) * Mathf.SmoothStep(0f, 1f, w * 12f));
+
+        /// <summary>An unlit see-through material drawn from both sides, its texture white with
+        /// alpha(u, v) from the given function, saved as a PNG under ArtFolder.</summary>
+        static Material SeeThrough(string materialPath, string textureName, int width, int height, Color colour, Func<float, float, float> alpha)
         {
             System.IO.Directory.CreateDirectory(ArtFolder);
-            string texturePath = $"{ArtFolder}/LightShaft.png";
-            const int Width = 32, Height = 128;
-            var texture = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
-            for (int y = 0; y < Height; y++)
-            for (int x = 0; x < Width; x++)
-            {
-                float u = (x + 0.5f) / Width, w = (y + 0.5f) / Height;
-                float alpha = Mathf.Pow(Mathf.Sin(Mathf.PI * u), 1.5f) * Mathf.Pow(1f - w, 1.5f) * Mathf.SmoothStep(0f, 1f, w * 12f);
-                texture.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
-            }
+            string texturePath = $"{ArtFolder}/{textureName}.png";
+            var texture = new Texture2D(width, height, TextureFormat.RGBA32, false);
+            for (int y = 0; y < height; y++)
+            for (int x = 0; x < width; x++)
+                texture.SetPixel(x, y, new Color(1f, 1f, 1f, Mathf.Clamp01(alpha((x + 0.5f) / width, (y + 0.5f) / height))));
             System.IO.File.WriteAllBytes(texturePath, texture.EncodeToPNG());
             UnityEngine.Object.DestroyImmediate(texture);
             AssetDatabase.ImportAsset(texturePath);
@@ -1614,14 +1628,14 @@ namespace CarRace.UnityGame.EditorTools
             importer.wrapMode = TextureWrapMode.Clamp;
             importer.SaveAndReimport();
 
-            var material = AssetDatabase.LoadAssetAtPath<Material>(ShaftMaterialPath);
+            var material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
             if (material == null)
             {
                 material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
-                AssetDatabase.CreateAsset(material, ShaftMaterialPath);
+                AssetDatabase.CreateAsset(material, materialPath);
             }
             material.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath));
-            material.SetColor("_BaseColor", new Color(0.85f, 0.97f, 1f, 0.5f));
+            material.SetColor("_BaseColor", colour);
             material.SetFloat("_Surface", 1f);
             material.SetFloat("_Blend", 0f);
             material.SetFloat("_Cull", 0f);
@@ -1635,6 +1649,342 @@ namespace CarRace.UnityGame.EditorTools
             return material;
         }
 
+        // ------------------------------------------------------------------ Fjord
+
+        // The Fjord's water down the left of its road, which runs west along the right-hand shore
+        // on its viaduct, the water FjordLevelY, 35 m under the road: from FjordNorthShoreM right
+        // of the road's line to about FjordSouthShoreM left of it, narrowing to FjordHeadM at its
+        // head round the last bend. Every height on land goes by how far it is from the water, a
+        // forested bank and then a wall to the crest on the right, a steeper wall everywhere else,
+        // the ends included: measured across or along the road instead, the ground jumped where
+        // the nearest stretch of road changed. Gone near any other setting's road.
+        const float FjordLevelY = 0f, FjordBedY = -25f, FjordNorthShoreM = 22f, FjordSouthShoreM = -380f;
+        const float FjordCrestY = 300f, FjordHeadM = -60f, FjordNarrowsM = 450f;
+        const float FjordOtherClearM = 80f, FjordOtherFadeM = 200f, FjordFieldM = 10f, FjordReachM = 1100f;
+        const float FallsAlongM = 420f;
+        const string FallsMaterialPath = "Assets/Materials/Waterfall.mat";
+
+        static FjordField _fjord;
+
+        /// <summary>
+        /// Where a point is from the Fjord's road, on a grid FjordFieldM square out to FjordReachM
+        /// round it: how far right of the road (negative left), how far along it from its first
+        /// sample, and how far from the nearest road of another setting (tunnels aside, which the
+        /// Fjord's walls may bury). Land reads it millions of times, so it is worked out once.
+        /// </summary>
+        sealed class FjordField
+        {
+            readonly float _x0, _z0;
+            readonly int _nx, _nz;
+            readonly float[] _across, _along, _others, _shore;   // _shore: metres from the water's edge, negative in it
+            public readonly float RoadEnd;      // along, where its road ends and the tunnel south begins
+            public readonly int First, Last;
+
+            public FjordField(View v, int setting)
+            {
+                First = Array.IndexOf(v.Setting, setting);
+                Last = Array.LastIndexOf(v.Setting, setting);
+                var arc = new float[v.N];
+                float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+                for (int k = First; k <= Last; k++)
+                {
+                    if (k > First) arc[k] = arc[k - 1] + Vector3.Distance(v.Centre[k], v.Centre[k - 1]);
+                    minX = Mathf.Min(minX, v.Centre[k].x); maxX = Mathf.Max(maxX, v.Centre[k].x);
+                    minZ = Mathf.Min(minZ, v.Centre[k].z); maxZ = Mathf.Max(maxZ, v.Centre[k].z);
+                }
+                int lastRoad = Last;
+                while (lastRoad > First && v.Section[lastRoad] == TrackData.SectionTunnel) lastRoad--;
+                RoadEnd = arc[lastRoad];
+                var others = new List<Vector2>();
+                for (int k = 0; k < v.N; k += 2)
+                    if (v.Setting[k] != setting && v.Section[k] != TrackData.SectionTunnel && !v.Air(k))
+                        others.Add(new Vector2(v.Centre[k].x, v.Centre[k].z));
+
+                _x0 = minX - FjordReachM; _z0 = minZ - FjordReachM;
+                _nx = Mathf.CeilToInt((maxX - minX + 2f * FjordReachM) / FjordFieldM) + 1;
+                _nz = Mathf.CeilToInt((maxZ - minZ + 2f * FjordReachM) / FjordFieldM) + 1;
+                _across = new float[_nx * _nz]; _along = new float[_nx * _nz]; _others = new float[_nx * _nz];
+                for (int j = 0; j < _nz; j++)
+                for (int i = 0; i < _nx; i++)
+                {
+                    var p = new Vector2(_x0 + i * FjordFieldM, _z0 + j * FjordFieldM);
+                    int near = First;
+                    float best = float.MaxValue;
+                    for (int k = First; k <= Last; k++)
+                    {
+                        float d = (v.Centre[k].x - p.x) * (v.Centre[k].x - p.x) + (v.Centre[k].z - p.y) * (v.Centre[k].z - p.y);
+                        if (d < best) { best = d; near = k; }
+                    }
+                    Vector3 c = v.Centre[near], r = Level(v.Right[near]), f = Level(v.Forward[near]);
+                    float dx = p.x - c.x, dz = p.y - c.z;
+                    _across[j * _nx + i] = dx * r.x + dz * r.z;
+                    _along[j * _nx + i] = arc[near] + dx * f.x + dz * f.z;
+                    float o = float.MaxValue;
+                    foreach (Vector2 q in others) o = Mathf.Min(o, (q - p).sqrMagnitude);
+                    _others[j * _nx + i] = Mathf.Sqrt(o);
+                }
+
+                // Where the water is, then how far each cell is from its edge, either way: two
+                // passes of an eight-neighbour chamfer for each side.
+                var water = new bool[_nx * _nz];
+                for (int n = 0; n < water.Length; n++)
+                    water[n] = _along[n] >= 0f && _along[n] <= RoadEnd && _across[n] < FjordNorthShoreM && _across[n] > FjordSouth(_along[n], RoadEnd);
+                float[] toWater = Chamfer(water, true), toLand = Chamfer(water, false);
+                _shore = new float[_nx * _nz];
+                for (int n = 0; n < water.Length; n++) _shore[n] = water[n] ? -toLand[n] + FjordFieldM * 0.5f : toWater[n] - FjordFieldM * 0.5f;
+            }
+
+            /// <summary>Each cell's distance to the nearest cell whose water flag is the given one.</summary>
+            float[] Chamfer(bool[] water, bool to)
+            {
+                float straight = FjordFieldM, diagonal = FjordFieldM * 1.41421356f;
+                var d = new float[water.Length];
+                for (int n = 0; n < d.Length; n++) d[n] = water[n] == to ? 0f : 1e9f;
+                for (int pass = 0; pass < 2; pass++)
+                {
+                    int step = pass == 0 ? 1 : -1;
+                    for (int j = pass == 0 ? 0 : _nz - 1; j >= 0 && j < _nz; j += step)
+                    for (int i = pass == 0 ? 0 : _nx - 1; i >= 0 && i < _nx; i += step)
+                    {
+                        int n = j * _nx + i;
+                        void Try(int ii, int jj, float cost)
+                        {
+                            if (ii < 0 || jj < 0 || ii >= _nx || jj >= _nz) return;
+                            d[n] = Mathf.Min(d[n], d[jj * _nx + ii] + cost);
+                        }
+                        Try(i - step, j, straight);
+                        Try(i, j - step, straight);
+                        Try(i - step, j - step, diagonal);
+                        Try(i + step, j - step, diagonal);
+                    }
+                }
+                return d;
+            }
+
+            /// <summary>Across, along and from other roads at (x, z), and how far inside the grid
+            /// the point is (0 at its edge, 1 from 100 m in); false outside it.</summary>
+            public bool At(float x, float z, out float across, out float along, out float others, out float inside) =>
+                At(x, z, out across, out along, out others, out inside, out _);
+
+            public bool At(float x, float z, out float across, out float along, out float others, out float inside, out float shore)
+            {
+                float u = (x - _x0) / FjordFieldM, w = (z - _z0) / FjordFieldM;
+                across = along = others = inside = shore = 0f;
+                if (u < 0f || w < 0f || u >= _nx - 1 || w >= _nz - 1) return false;
+                int i = (int)u, j = (int)w;
+                float fu = u - i, fw = w - j;
+                float Lerp2(float[] a) => Mathf.Lerp(Mathf.Lerp(a[j * _nx + i], a[j * _nx + i + 1], fu),
+                                                    Mathf.Lerp(a[(j + 1) * _nx + i], a[(j + 1) * _nx + i + 1], fu), fw);
+                across = Lerp2(_across); along = Lerp2(_along); others = Lerp2(_others); shore = Lerp2(_shore);
+                float edge = Mathf.Min(Mathf.Min(u, _nx - 1 - u), Mathf.Min(w, _nz - 1 - w)) * FjordFieldM;
+                inside = Mathf.SmoothStep(0f, 1f, edge / 200f);
+                return true;
+            }
+        }
+
+        static float FjordSouth(float along) => FjordSouth(along, _fjord.RoadEnd);
+
+        /// <summary>How far left of the road the far shore is: about FjordSouthShoreM, wandering,
+        /// closing in to FjordHeadM over the last FjordNarrowsM to the head.</summary>
+        static float FjordSouth(float along, float roadEnd) =>
+            Mathf.Lerp(FjordSouthShoreM + 60f * (2f * Mathf.PerlinNoise(along / 280f + 1.7f, 3.3f) - 1f), FjordHeadM,
+                       Mathf.SmoothStep(0f, 1f, (along - (roadEnd - FjordNarrowsM)) / (FjordNarrowsM - 50f)));
+
+        /// <summary>The Fjord's land at (x, z): under its water (water true) the bed, shelving up to
+        /// the shore; on land, by its distance from the water, the right bank's forest and wall
+        /// where the road runs beside it, a steeper wall elsewhere, faded out near other settings'
+        /// roads and at the grid's edge. 0 where it has no say.</summary>
+        static float FjordLand(float x, float z, out bool water)
+        {
+            water = false;
+            if (_fjord == null || !_fjord.At(x, z, out float across, out float along, out float others, out float inside, out float shore)) return 0f;
+            if (shore < 0f)
+            {
+                water = true;
+                return Mathf.Lerp(-0.5f, FjordBedY, Mathf.SmoothStep(0f, 1f, -shore / 50f));
+            }
+            float crest = FjordCrestY * (0.85f + 0.3f * Mathf.PerlinNoise(x / 250f + 9.1f, z / 250f + 2.2f));
+            float d = shore;
+            float north = d < 40f ? 12f * Mathf.SmoothStep(0f, 1f, d / 40f)
+                        : d < 180f ? 12f + 78f * Mathf.SmoothStep(0f, 1f, (d - 40f) / 140f)
+                        : d < 400f ? 90f + (crest - 90f) * Mathf.SmoothStep(0f, 1f, (d - 180f) / 220f)
+                        : d < 480f ? crest
+                        : crest * (1f - Mathf.SmoothStep(0f, 1f, (d - 480f) / 400f));
+            float south = d < 40f ? 40f * Mathf.SmoothStep(0f, 1f, d / 40f)
+                        : d < 220f ? 40f + (crest - 40f) * Mathf.SmoothStep(0f, 1f, (d - 40f) / 180f)
+                        : d < 480f ? crest
+                        : crest * (1f - Mathf.SmoothStep(0f, 1f, (d - 480f) / 400f));
+            // The right bank is the road's side of the water, from its first 150 m to its last.
+            float right = Mathf.SmoothStep(0f, 1f, (across - FjordNorthShoreM) / 60f)
+                        * Mathf.SmoothStep(0f, 1f, along / 150f) * Mathf.SmoothStep(0f, 1f, (_fjord.RoadEnd - along) / 150f);
+            return Mathf.Lerp(south, north, right) * inside * Mathf.SmoothStep(0f, 1f, (others - FjordOtherClearM) / FjordOtherFadeM);
+        }
+
+        const float WallSinkM = 6f, WallSinkEdgeM = 20f;
+
+        /// <summary>How far the ground is let down under the rock over the Fjord's walls
+        /// (FjordWalls), WallSinkM inside it and nothing at its edges and ends: far off, the terrain draws
+        /// a coarser mesh that stands metres proud of its heights on a wall, through the rock.</summary>
+        static float FjordWallSink(float x, float z)
+        {
+            if (_fjord == null || !_fjord.At(x, z, out float across, out float along, out float others, out float inside)) return 0f;
+            if (along < 0f || along > _fjord.RoadEnd) return 0f;
+            float Band(float d, float from, float to) =>
+                Mathf.SmoothStep(0f, 1f, (d - from) / WallSinkEdgeM) * Mathf.SmoothStep(0f, 1f, (to - d) / WallSinkEdgeM);
+            float north = Band(across - FjordNorthShoreM, WallNorthFromM, WallNorthToM);
+            float south = Band(FjordSouth(along) - across, WallSouthFromM, WallSouthToM);
+            float ends = Mathf.SmoothStep(0f, 1f, along / WallSinkEdgeM) * Mathf.SmoothStep(0f, 1f, (_fjord.RoadEnd - along) / WallSinkEdgeM);
+            return WallSinkM * Mathf.Max(north, south) * ends * inside * Mathf.SmoothStep(0f, 1f, (others - FjordOtherClearM) / FjordOtherFadeM);
+        }
+
+        const float WallStepM = 6f, WallLiftM = 0.8f;
+        const float WallNorthFromM = 180f, WallNorthToM = 420f, WallSouthFromM = 20f, WallSouthToM = 260f;     // from each shore
+
+        /// <summary>
+        /// Rock over the Fjord's walls, either side of the water from the top of its bank to the
+        /// crest: a mesh laid WallLiftM over the land, its texture in metres up the wall. The
+        /// ground's own texture is laid from above, so on a wall it ran down in stripes. Each
+        /// face turned up the slope, towards the water. Returns its area in square metres.
+        /// </summary>
+        static float FjordWalls(GameObject parent, Func<float, float, Vector3> beside)
+        {
+            var part = (vertices: new List<Vector3>(), uvs: new List<Vector2>(), triangles: new List<int>());
+            float area = 0f;
+            foreach (var (from, to, water) in new[] { (FjordNorthShoreM + WallNorthFromM, FjordNorthShoreM + WallNorthToM, -1f), (-WallSouthFromM, -WallSouthToM, 1f) })
+            {
+                // The south wall is measured from its own shore, which wanders: offsets from it.
+                int rows = Mathf.CeilToInt(Mathf.Abs(to - from) / WallStepM), columns = Mathf.CeilToInt(_fjord.RoadEnd / WallStepM);
+                int start = part.vertices.Count;
+                for (int c = 0; c <= columns; c++)
+                {
+                    float along = c * WallStepM;
+                    float south = FjordSouth(along);
+                    for (int r = 0; r <= rows; r++)
+                    {
+                        float across = Mathf.Lerp(from, to, r / (float)rows);
+                        if (water > 0f) across += south;
+                        Vector3 p = beside(along, across) + Vector3.up * WallLiftM;
+                        part.vertices.Add(p);
+                        part.uvs.Add(new Vector2(along, p.y));
+                    }
+                }
+                for (int c = 0; c < columns; c++)
+                    for (int r = 0; r < rows; r++)
+                    {
+                        int a = start + c * (rows + 1) + r, b = a + 1, d = a + rows + 1, e = d + 1;
+                        Vector3 n = Vector3.Cross(part.vertices[b] - part.vertices[a], part.vertices[e] - part.vertices[a]);
+                        // A wall never overhangs, so its outside faces up.
+                        bool flip = n.y < 0f;
+                        part.triangles.AddRange(flip ? new[] { a, e, b, a, d, e } : new[] { a, b, e, a, e, d });
+                        area += n.magnitude;
+                    }
+            }
+            GameObject walls = AddTextured("Fjord Walls", parent, part, EnsureLakeCliff());
+            walls.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return area;
+        }
+
+        /// <summary>
+        /// The Fjord, after its concept: the water between its walls, the viaduct's columns
+        /// standing in it, conifers on the bank to the right, and a waterfall down the wall across
+        /// the water. The tunnels at either end go into the cliffs through portals (Portals).
+        /// </summary>
+        static void Fjord(GameObject root, View v, int setting, SceneryBuilder.Growth growth)
+        {
+            var parent = new GameObject("Fjord");
+            parent.transform.SetParent(root.transform, false);
+            int first = _fjord.First, last = _fjord.Last;
+            var arc = new float[v.N];
+            for (int k = first + 1; k <= last; k++) arc[k] = arc[k - 1] + Vector3.Distance(v.Centre[k], v.Centre[k - 1]);
+            int AtAlong(float along) { int k = first; while (k < last && arc[k] < along) k++; return k; }
+            Vector3 Beside(float along, float across)
+            {
+                int k = AtAlong(along);
+                Vector3 c = v.Centre[k] + Level(v.Right[k]) * across;
+                return new Vector3(c.x, Land(c.x, c.z), c.z);
+            }
+
+            // The water, over every cell of the grid round the road the land is under.
+            var water = (vertices: new List<Vector3>(), triangles: new List<int>());
+            const float Cell = 16f;
+            float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+            for (int k = first; k <= last; k++)
+            {
+                minX = Mathf.Min(minX, v.Centre[k].x); maxX = Mathf.Max(maxX, v.Centre[k].x);
+                minZ = Mathf.Min(minZ, v.Centre[k].z); maxZ = Mathf.Max(maxZ, v.Centre[k].z);
+            }
+            for (float az = minZ + FjordSouthShoreM - 120f; az < maxZ + FjordNorthShoreM + 40f; az += Cell)
+            for (float ax = minX - 120f; ax < maxX + 120f; ax += Cell)
+            {
+                float bx = ax + Cell, bz = az + Cell;
+                if (Mathf.Min(Mathf.Min(Land(ax, az), Land(bx, az)), Mathf.Min(Land(ax, bz), Land(bx, bz))) >= FjordLevelY) continue;
+                int b = water.vertices.Count;
+                water.vertices.AddRange(new[] { new Vector3(ax, FjordLevelY, az), new Vector3(ax, FjordLevelY, bz), new Vector3(bx, FjordLevelY, bz), new Vector3(bx, FjordLevelY, az) });
+                water.triangles.AddRange(new[] { b, b + 1, b + 2, b, b + 2, b + 3 });
+            }
+            GameObject sea = ImaginaryTrackBuilder.AddMesh("Fjord Water", parent, water.vertices, water.triangles,
+                                                           AssetDatabase.LoadAssetAtPath<Material>(GroundBuilder.SeaMaterialPath));
+            sea.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            // Conifers on the right bank, clear of the road, where it is not too steep to stand.
+            var rng = new System.Random(17);
+            float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
+            string[] kinds = TreeModels.Names("conifer", 0, 1, 2);
+            int trees = 0;
+            for (float along = 20f; along < _fjord.RoadEnd - 40f; along += 8f)
+            for (float across = FjordNorthShoreM + 30f; across < FjordNorthShoreM + 175f; across += 8f)
+            {
+                if (rng.NextDouble() < 0.35) continue;
+                Vector3 p = Beside(along + R(-3f, 3f), across + R(-3f, 3f));
+                float slope = Mathf.Max(Mathf.Abs(Land(p.x + 2f, p.z) - Land(p.x - 2f, p.z)), Mathf.Abs(Land(p.x, p.z + 2f) - Land(p.x, p.z - 2f))) / 4f;
+                if (slope > 0.75f || p.y < FjordLevelY + 2f) continue;
+                GameObject model = SceneryBuilder.Model(kinds[rng.Next(kinds.Length)]);
+                float scale = R(10f, 20f) / model.GetComponent<MeshFilter>().sharedMesh.bounds.size.y;
+                growth.Add(model, p, scale, R(0.85f, 1.15f), R(0f, Mathf.PI * 2f));
+                trees++;
+            }
+
+            float faced = FjordWalls(parent, Beside);
+
+            // The waterfall: a ribbon down the wall across the water, from its crest to the water,
+            // a little off the rock, widening as it falls.
+            var falls = (vertices: new List<Vector3>(), uvs: new List<Vector2>(), triangles: new List<int>());
+            float south = FjordSouth(FallsAlongM);
+            int fk = AtAlong(FallsAlongM);
+            Vector3 along3 = Level(v.Forward[fk]), outward = Level(v.Right[fk]);
+            const int Steps = 40;
+            for (int i = 0; i <= Steps; i++)
+            {
+                float t = i / (float)Steps;
+                Vector3 p = Beside(FallsAlongM, Mathf.Lerp(south - 230f, south + 4f, t));
+                p.y = Mathf.Max(p.y, FjordLevelY) + 1.5f;
+                p += outward * 1.5f;
+                float half = Mathf.Lerp(4f, 8f, t);
+                falls.vertices.Add(p - along3 * half);
+                falls.vertices.Add(p + along3 * half);
+                falls.uvs.Add(new Vector2(0f, t));
+                falls.uvs.Add(new Vector2(1f, t));
+                if (i == 0) continue;
+                int b = falls.vertices.Count - 4;
+                falls.triangles.AddRange(new[] { b, b + 1, b + 3, b, b + 3, b + 2 });
+            }
+            GameObject fall = AddTextured("Waterfall", parent, falls, SeeThrough(FallsMaterialPath, "Waterfall", 64, 64, new Color(0.95f, 0.97f, 1f, 0.9f),
+                (u, w) => Mathf.Pow(Mathf.Sin(Mathf.PI * u), 0.6f) * (0.55f + 0.45f * Mathf.PerlinNoise(u * 14f, 0.3f)) * Mathf.SmoothStep(0f, 1f, w * 10f)));
+            fall.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            // The concept looks along the fjord from low over the water, the viaduct on the right;
+            // then the gap from the road, and the waterfall.
+            int start = AtAlong(110f);
+            Vector3 eye = v.Centre[start] + Level(v.Right[start]) * -70f;
+            AddView(root, "fjord", new Vector3(eye.x, 10f, eye.z), Beside(1000f, -110f) + Vector3.up * 30f);
+            int gap = Array.FindIndex(v.Section, first, last - first, s => s == TrackData.SectionGap);
+            if (gap > first + 40)
+                AddView(root, "fjord-gap", v.Centre[gap - 40] + v.Up[gap - 40] * 3f, v.Centre[gap + 20] + v.Up[gap + 20] * 2f);
+            AddView(root, "fjord-waterfall", Beside(FallsAlongM - 250f, -40f) + Vector3.up * 45f, Beside(FallsAlongM, south - 60f) + Vector3.up * 40f);
+            Debug.Log($"Fjord: water in {water.triangles.Count / 6} cells, {trees} conifers, {faced / 1e6f:0.0} km² of wall faced in rock, a waterfall at {FallsAlongM:0} m along, "
+                    + $"the road {_fjord.RoadEnd:0} m from tunnel to tunnel.");
+        }
+
         /// <summary>The radius of a run of tube's glass: clear of its road's edges however it turns.</summary>
         static float LatticeRadius(View v, int first, int last)
         {
@@ -1644,7 +1994,8 @@ namespace CarRace.UnityGame.EditorTools
             return radius + 0.45f;
         }
 
-        /// <summary>An emissive colour that the bloom picks up, black underneath.</summary>
+        /// <summary>An emissive colour that the bloom picks up, black underneath. Flagged emissive
+        /// for URP's sake (StructureModels.Lamp).</summary>
         static Material EnsureGlow(string path, Color colour, float intensity)
         {
             var material = AssetDatabase.LoadAssetAtPath<Material>(path);
@@ -1656,7 +2007,7 @@ namespace CarRace.UnityGame.EditorTools
             material.SetColor("_BaseColor", Color.black);
             material.SetColor("_EmissionColor", colour * intensity);
             material.EnableKeyword("_EMISSION");
-            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.None;
+            material.globalIlluminationFlags = MaterialGlobalIlluminationFlags.RealtimeEmissive;
             EditorUtility.SetDirty(material);
             return material;
         }
