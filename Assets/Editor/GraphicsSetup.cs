@@ -31,6 +31,13 @@ namespace CarRace.UnityGame.EditorTools
         // verges meet it at the horizon.
         const string SkyTexturePath = "Assets/Art/Sky/kloofendal_48d_partly_cloudy_puresky_4k.hdr";
         const string SkyMaterialPath = "Assets/Art/Sky/Sky.mat";
+        // The imaginary circuit's golden hour (PLAN_IMAGINARY_CIRCUIT.md): Poly Haven's "Syferfontein
+        // 6d Clear (Pure Sky)" by Greg Zaal and Jarod Guest, CC0, 4096 x 2048, its sun low and clear,
+        // with that sun held down to 20 by Tools/sky_clamp.py: its pixels, up to 149,000 bright, held
+        // more than half the image's light, which the sun light already gives, so the ambient light
+        // and reflections baked from the sky would have counted the sun twice.
+        const string GoldenSkyTexturePath = "Assets/Art/Sky/syferfontein_6d_clear_puresky_4k_sun20.hdr";
+        const string GoldenSkyMaterialPath = "Assets/Art/Sky/GoldenSky.mat";
         const string LightingSettingsPath = "Assets/Settings/TrackLighting.lighting";
 
         // Measured from the image rather than set by eye, by Tools/sky_analysis.py on the 1k
@@ -46,6 +53,15 @@ namespace CarRace.UnityGame.EditorTools
         // The sky's mean colour in the 5 degrees above the horizon, linear. Distance fog fades
         // the far ground to this, so it meets the sky rather than ending against it.
         static readonly Color HorizonLinear = new Color(0.439f, 0.472f, 0.573f);
+
+        // The golden hour's, measured the same way from the 1k version of its sky: the sun 5.8
+        // degrees up, golden, and 0.84 of the sky's own light on level ground. Its fog takes the
+        // horizon's median colour rather than its mean, which with the sun this low is mostly the
+        // sun's glare: twice the brightness of the horizon anywhere else.
+        static readonly Vector3 GoldenTowardsSun = new Vector3(0.8066f, 0.1011f, -0.5824f);
+        static readonly Color GoldenSunColour = new Color(1f, 0.836f, 0.324f);
+        const float GoldenSunIntensity = 2.62f;
+        static readonly Color GoldenHorizonLinear = new Color(0.75f, 0.867f, 0.742f);
         // Night, for the neon city: set by eye, since there is no sky image to measure. A dark
         // procedural sky, a dim blue moon where the sun would be, fixed ambient colours (the
         // dark sky alone would leave everything unlit black), and a navy haze.
@@ -294,10 +310,12 @@ namespace CarRace.UnityGame.EditorTools
         /// mipmaps, which make a seam where the image wraps, and BC6H, the compression made
         /// for HDR. The material is created once and left alone after.
         /// </summary>
-        public static Material EnsureSkyMaterial()
+        public static Material EnsureSkyMaterial() => EnsureSkyMaterial(SkyTexturePath, SkyMaterialPath);
+
+        static Material EnsureSkyMaterial(string texturePath, string materialPath)
         {
-            var importer = AssetImporter.GetAtPath(SkyTexturePath) as TextureImporter
-                ?? throw new FileNotFoundException($"{SkyTexturePath} not found; download it from Poly Haven, see Unity/README.md.");
+            var importer = AssetImporter.GetAtPath(texturePath) as TextureImporter
+                ?? throw new FileNotFoundException($"{texturePath} not found; download it from Poly Haven, see Unity/README.md.");
             bool changed = importer.textureShape != TextureImporterShape.Texture2D || importer.mipmapEnabled
                            || importer.maxTextureSize != 4096 || importer.textureCompression != TextureImporterCompression.CompressedHQ;
             importer.textureShape = TextureImporterShape.Texture2D;
@@ -308,16 +326,16 @@ namespace CarRace.UnityGame.EditorTools
             importer.textureCompression = TextureImporterCompression.CompressedHQ;
             if (changed) importer.SaveAndReimport();
 
-            var material = AssetDatabase.LoadAssetAtPath<Material>(SkyMaterialPath);
+            var material = AssetDatabase.LoadAssetAtPath<Material>(materialPath);
             if (material != null) return material;
             material = new Material(Shader.Find("Skybox/Panoramic")
                                     ?? throw new InvalidOperationException("Skybox/Panoramic shader not found."));
-            material.SetTexture("_MainTex", AssetDatabase.LoadAssetAtPath<Texture2D>(SkyTexturePath));
+            material.SetTexture("_MainTex", AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath));
             material.SetFloat("_Mapping", 1f);      // latitude-longitude layout
             material.SetFloat("_ImageType", 0f);    // 360 degrees
             material.SetFloat("_Exposure", 1f);
             material.SetFloat("_Rotation", 0f);     // TowardsSun assumes no rotation
-            AssetDatabase.CreateAsset(material, SkyMaterialPath);
+            AssetDatabase.CreateAsset(material, materialPath);
             return material;
         }
 
@@ -328,17 +346,17 @@ namespace CarRace.UnityGame.EditorTools
         /// reflection cubemap, a few seconds, and nothing is lightmapped yet. At night, the
         /// night sky, moon, ambient and haze instead.
         /// </summary>
-        public static void SetUpSkyAndSun(Light sun, bool night = false)
+        public static void SetUpSkyAndSun(Light sun, bool night = false, bool goldenHour = false)
         {
             if (night) { SetUpNight(sun); return; }
-            RenderSettings.skybox = EnsureSkyMaterial();
+            RenderSettings.skybox = goldenHour ? EnsureSkyMaterial(GoldenSkyTexturePath, GoldenSkyMaterialPath) : EnsureSkyMaterial();
 
             if (sun != null)
             {
                 sun.type = LightType.Directional;
-                sun.transform.rotation = Quaternion.LookRotation(-TowardsSun.normalized, Vector3.up);
-                sun.color = SunColour;
-                sun.intensity = SunIntensity;
+                sun.transform.rotation = Quaternion.LookRotation(-(goldenHour ? GoldenTowardsSun : TowardsSun).normalized, Vector3.up);
+                sun.color = goldenHour ? GoldenSunColour : SunColour;
+                sun.intensity = goldenHour ? GoldenSunIntensity : SunIntensity;
                 sun.shadows = LightShadows.Soft;
                 RenderSettings.sun = sun;
             }
@@ -352,7 +370,7 @@ namespace CarRace.UnityGame.EditorTools
             RenderSettings.fogMode = FogMode.Linear;
             RenderSettings.fogStartDistance = 300f;
             RenderSettings.fogEndDistance = 3500f;
-            RenderSettings.fogColor = HorizonLinear.gamma;   // colours are authored in sRGB
+            RenderSettings.fogColor = (goldenHour ? GoldenHorizonLinear : HorizonLinear).gamma;   // colours are authored in sRGB
             BakeEnvironment();
         }
 

@@ -111,7 +111,7 @@ namespace CarRace.UnityGame.EditorTools
         }
 
         /// <summary>A generated tree (TreeModels) or a model from Kenney's nature kit.</summary>
-        static GameObject Model(string name) =>
+        internal static GameObject Model(string name) =>
             name.StartsWith(TreeModels.Prefix) ? TreeModels.Load(name) : KenneyModels.Load("Nature", name);
 
         const float BeachAboveM = 2f;        // GroundBuilder's beach, and a little
@@ -583,7 +583,7 @@ namespace CarRace.UnityGame.EditorTools
 
         /// <summary>What the terrain draws as its trees, plants, rocks and buildings alike:
         /// collected here and handed to the terrain once, for InstancedTrees to draw.</summary>
-        sealed class Growth
+        internal sealed class Growth
         {
             readonly Terrain _terrain;
             readonly Vector3 _origin, _size;

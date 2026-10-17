@@ -36,6 +36,9 @@ namespace CarRace.UnityGame
         public float[] tubeRadius = new float[0];
         public float[] tubePivot = new float[0];
         public float[] plannedSpeed = new float[0];
+        /// <summary>Each sample's setting on the imaginary circuit, an index into settings.</summary>
+        public int[] setting = new int[0];
+        public string[] settings = new string[0];
 
         public bool Is3D => up.Length > 0 && up.Length == centre.Length;
 

@@ -1,4 +1,5 @@
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 using CarRace.Track;
@@ -16,7 +17,9 @@ namespace CarRace.UnityGame
     /// and every half second the log gets where it is and how, for a build nobody sits at:
     /// "AUTOPILOT t 12.0 s 310 m 98 km/h up.y -0.99 seal 1.00 air 72% ...". With -shots DIR it
     /// saves a screenshot on the first lap at the middle of each element, and in a tube where
-    /// the road is a wall and where it is upside down; with -autopilotLaps N it quits after N.
+    /// the road is a wall and where it is upside down; with -autopilotLaps N it quits after N,
+    /// once it has saved one from each of the scene's views as well. After its first lap it logs
+    /// the frame rate in each setting: "AUTOPILOT fps by setting: Spaceport 131, ...".
     /// </summary>
     public sealed class ImaginaryTrack : MonoBehaviour
     {
@@ -24,6 +27,8 @@ namespace CarRace.UnityGame
         [SerializeField] CarController car;
         [Tooltip("Share of the layout's planned speed the autopilot holds. The harness's lap is at 0.85.")]
         [SerializeField] float autopilotPace = 0.85f;
+        [Tooltip("Cameras -shots also looks from once its laps are done, each setting framed as its concept render is.")]
+        [SerializeField] Transform views;
 
         TrackData _road;
         PathDriver3D _driver;
@@ -33,7 +38,10 @@ namespace CarRace.UnityGame
         readonly List<(int index, string name)> _shots = new List<(int, string)>();
         string _shotFolder;
         int _laps = -1, _lapsWanted, _lastIndex;   // -1 until the car first crosses the line
-        float _lapStart;
+        float _lapStart, _lapStartReal;
+        int _frames;
+        int[] _settingFrames;                      // the first lap's frames and seconds in each setting
+        float[] _settingSeconds;
 
         // Start, not Awake: the car's model and its ground exist once its own Awake has run.
         void Start()
@@ -44,6 +52,9 @@ namespace CarRace.UnityGame
             CarAudio.Attach(car, player: true);
 
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "-autopilot") < 0) return;
+            // Nobody sits at an autopilot run: without this the game pauses whenever its window
+            // loses focus, the lap stalls and the frame rate counts the pause.
+            Application.runInBackground = true;
             _driver = new PathDriver3D(_road) { Pace = autopilotPace };
             _last = new VehicleInputs { Fan = 1f };
             car.Autopilot = Drive;
@@ -53,6 +64,11 @@ namespace CarRace.UnityGame
             _lapsWanted = int.TryParse(Flag("-autopilotLaps"), out int laps) ? laps : 0;
             _shotFolder = Flag("-shots");
             if (_shotFolder != null) PlanShots();
+            if (track.settings.Length > 1 && track.setting.Length == _road.Count)
+            {
+                _settingFrames = new int[track.settings.Length];
+                _settingSeconds = new float[track.settings.Length];
+            }
             Debug.Log($"AUTOPILOT on at {autopilotPace:0.00} of the layout's speeds, {_road.LengthM:0} m a lap, "
                     + $"{_shots.Count} screenshots, {(_lapsWanted > 0 ? _lapsWanted + " laps" : "until closed")}");
         }
@@ -65,11 +81,19 @@ namespace CarRace.UnityGame
         }
 
         /// <summary>A screenshot at the middle of each run of road that is not plain road or a
-        /// tunnel, and in a tube where the road first stands on its side and where it is most
-        /// upside down.</summary>
+        /// tunnel, in a tube where the road first stands on its side and where it is most upside
+        /// down, and a third of the way into each setting of the imaginary circuit.</summary>
         void PlanShots()
         {
             int n = _road.Count;
+            if (track.settings.Length > 1 && track.setting.Length == n)
+                for (int i = 1; i < n; i++)
+                    if (track.setting[i] != track.setting[i - 1] || i == 1)
+                    {
+                        int k = track.setting[i], end = i;
+                        while (end + 1 < n && track.setting[end + 1] == k) end++;
+                        _shots.Add((i + (end - i) / 3, track.settings[k].ToLowerInvariant().Replace(' ', '-')));
+                    }
             for (int first = 0; first < n; first++)
             {
                 byte kind = _road.Section[first];
@@ -110,15 +134,58 @@ namespace CarRace.UnityGame
                 Debug.Log($"AUTOPILOT screenshot {path}");
                 _shots.RemoveAt(0);
             }
+            _frames++;
+            if (_laps == 0 && _settingFrames != null && index >= 0)
+            {
+                _settingFrames[track.setting[index]]++;
+                _settingSeconds[track.setting[index]] += Time.unscaledDeltaTime;
+            }
             if (_lastIndex > n * 3 / 4 && index < n / 4)
             {
-                float now = Time.timeSinceLevelLoad;
-                if (_laps >= 0) Debug.Log($"AUTOPILOT lap {_laps + 1} {now - _lapStart:0.00} s, lowest up.y {_lowestUp:0.00}");
+                float now = Time.timeSinceLevelLoad, real = Time.realtimeSinceStartup;
+                if (_laps >= 0)
+                    Debug.Log($"AUTOPILOT lap {_laps + 1} {now - _lapStart:0.00} s, lowest up.y {_lowestUp:0.00}, "
+                            + $"{_frames / Mathf.Max(real - _lapStartReal, 1e-3f):0} fps on average");
+                if (_laps == 0 && _settingFrames != null)
+                {
+                    var each = new List<string>();
+                    for (int k = 0; k < _settingFrames.Length; k++)
+                        each.Add($"{track.settings[k]} {_settingFrames[k] / Mathf.Max(_settingSeconds[k], 1e-3f):0}");
+                    Debug.Log($"AUTOPILOT fps by setting: {string.Join(", ", each)}");
+                }
                 _laps++;
                 _lapStart = now;
-                if (_lapsWanted > 0 && _laps >= _lapsWanted) Application.Quit();
+                _lapStartReal = real;
+                _frames = 0;
+                if (_lapsWanted > 0 && _laps >= _lapsWanted)
+                {
+                    if (_shotFolder != null && views != null && views.childCount > 0) StartCoroutine(ShootViews());
+                    else Application.Quit();
+                }
             }
             _lastIndex = index;
+        }
+
+        /// <summary>A screenshot from each of the views, the readouts hidden, then quit.</summary>
+        IEnumerator ShootViews()
+        {
+            Hud.Hidden = true;
+            Camera camera = Camera.main;
+            var follow = camera.GetComponent<CarCamera>();
+            if (follow != null) follow.enabled = false;
+            camera.fieldOfView = 60f;
+            foreach (Transform view in views)
+            {
+                camera.transform.SetPositionAndRotation(view.position, view.rotation);
+                // A few frames at the new place first, for anything that settles over frames.
+                for (int frame = 0; frame < 4; frame++) yield return null;
+                string path = System.IO.Path.Combine(_shotFolder, $"view-{view.name}.png");
+                ScreenCapture.CaptureScreenshot(path);
+                Debug.Log($"AUTOPILOT screenshot {path}");
+                yield return null;
+            }
+            yield return null;
+            Application.Quit();
         }
 
         VehicleInputs Drive(BodyState body, float dt)

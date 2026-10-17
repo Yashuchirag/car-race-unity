@@ -54,7 +54,7 @@ namespace CarRace.UnityGame.EditorTools
         const float NearCoastM = 400f;
         const float SeaBelowTrackM = 1.5f;
         const float BeachAboveM = 1.5f;
-        const string SeaMaterialPath = "Assets/Materials/Sea.mat";
+        internal const string SeaMaterialPath = "Assets/Materials/Sea.mat";
 
         const string LayerFolder = "Assets/Materials";
         const string MaterialPath = "Assets/Materials/Terrain.mat";
@@ -204,7 +204,7 @@ namespace CarRace.UnityGame.EditorTools
         }
 
         /// <summary>The layer for a surface, one asset per surface, shared by every circuit.</summary>
-        static TerrainLayer EnsureLayer(Surface surface)
+        internal static TerrainLayer EnsureLayer(Surface surface)
         {
             string path = $"{LayerFolder}/Ground{surface}.terrainlayer";
             var layer = AssetDatabase.LoadAssetAtPath<TerrainLayer>(path);
@@ -275,7 +275,7 @@ namespace CarRace.UnityGame.EditorTools
             GameObjectUtility.SetStaticEditorFlags(sea, StaticEditorFlags.BatchingStatic);
         }
 
-        static Material EnsureMaterial()
+        internal static Material EnsureMaterial()
         {
             var material = AssetDatabase.LoadAssetAtPath<Material>(MaterialPath);
             if (material != null) return material;

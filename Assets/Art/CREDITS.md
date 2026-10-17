@@ -10,6 +10,7 @@
 | `Ground/Rock061/` (desert rock; colour, normal, 2K) | [ambientCG](https://ambientcg.com/view?id=Rock061) | ambientCG (Lennart Demes) | CC0 |
 | `Ground/Concrete047A/` (city ground; colour, normal, 2K) | [ambientCG](https://ambientcg.com/view?id=Concrete047A) | ambientCG (Lennart Demes) | CC0 |
 | `Sky/kloofendal_48d_partly_cloudy_puresky_4k.hdr` | [Poly Haven](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | Greg Zaal (original), Jarod Guest (sky edits) | CC0 |
+| `Sky/syferfontein_6d_clear_puresky_4k_sun20.hdr` (the imaginary circuit's golden hour; its sun held down to 20 by the code repo's `Tools/sky_clamp.py`) | [Poly Haven](https://polyhaven.com/a/syferfontein_6d_clear_puresky) | Greg Zaal (original), Jarod Guest (sky edits) | CC0 |
 | `Kenney/Nature/` (trees, bushes and rocks, FBX; a selection of the kit) | [Kenney Nature Kit 2.1](https://kenney.nl/assets/nature-kit) | Kenney | CC0 |
 | `Kenney/Commercial/` (city buildings and skyscrapers, FBX, and their colour map; a selection of the kit) | [Kenney City Kit (Commercial) 2.1](https://kenney.nl/assets/city-kit-commercial) | Kenney | CC0 |
 | `Kenney/Racing/` (grandstands, garages, tents, billboards, banner towers, FBX, and the billboard texture; a selection of the kit) | [Kenney Racing Kit 2.0](https://kenney.nl/assets/racing-kit) | Kenney | CC0 |

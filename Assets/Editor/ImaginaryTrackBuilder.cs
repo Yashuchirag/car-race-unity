@@ -62,17 +62,20 @@ namespace CarRace.UnityGame.EditorTools
         const float ThicknessM = 0.4f;          // the layout's tube clearance is 0.45
         const int AcrossStrips = 8;             // the road's top across its width
         const float LineWidthM = 0.2f, LineInsetM = 0.25f, PaintLiftM = 0.02f;
+        const float CentreLineWidthM = 0.15f;
+        const int DashSamples = 2, DashEverySamples = 5;    // 4 m of line in every 10 m
         const int StartBehindSamples = 6;       // the car starts 12 m behind the line
         const float GroundY = -0.06f, GroundCellM = 10f, GroundMarginM = 400f;
         const float PitDepthM = 25f, PitBesideM = 6f, PitBelowRoadM = 5f;
-        const float TunnelHeightM = 7f, TunnelWallGapM = 1.5f;
+        internal const float TunnelHeightM = 7f, TunnelWallGapM = 1.5f;
         const int SupportEverySamples = 15;      // 30 m
         const float SupportSideM = 3f, SupportFromM = 3f;
         const int RingEverySamples = 5, RingSegments = 32, Ribs = 8;
         const float RingWidthM = 0.6f, RingDepthM = 0.3f, RibWidthM = 0.35f, TubeClearM = 0.6f;
 
         [Serializable] class Line3D { public float[] x, y, z, width_left, width_right, up_x, up_y, up_z, section, tube_radius, tube_pivot, setting, speed_ms; }
-        [Serializable] class File3D { public string name; public float sample_spacing_m, length_m; public Line3D centerline, racing_line; }
+        [Serializable] class Layout3D { public string[] settings; }
+        [Serializable] class File3D { public string name; public float sample_spacing_m, length_m; public Line3D centerline, racing_line; public Layout3D layout3d; }
 
         /// <summary>Every layout, or the one -layout names.</summary>
         public static void BuildFromCommandLine()
@@ -141,6 +144,11 @@ namespace CarRace.UnityGame.EditorTools
             path.tubeRadius = c.tube_radius;
             path.tubePivot = c.tube_pivot;
             path.plannedSpeed = r.speed_ms;
+            if (c.setting != null && c.setting.Length == n && file.layout3d?.settings != null)
+            {
+                path.setting = Array.ConvertAll(c.setting, x => Mathf.RoundToInt(x));
+                path.settings = file.layout3d.settings;
+            }
             TrackData track = path.ToTrackData();
 
             var forward = new Vector3[n];
@@ -167,7 +175,22 @@ namespace CarRace.UnityGame.EditorTools
             int rings = Tubes(root, centre, up, section, c.tube_pivot, c.width_left, c.width_right, tubeMaterial);
             int tunnels = Tunnels(root, centre, up, right, section, c.width_left, c.width_right, concrete);
             int supports = Supports(root, centre, up, forward, right, section, concrete);
-            int pitCells = Ground(root, centre, section, c.width_left, c.width_right, groundMaterial, grass);
+            // A layout of several settings is dressed setting by setting on its own terrain; the
+            // proving ground stays grey on a plain mesh.
+            string[] settings = file.layout3d?.settings ?? new string[0];
+            bool dressed = settings.Length > 1 && c.setting != null && c.setting.Length == n;
+            int pitCells = 0;
+            if (dressed)
+            {
+                var view = new ImaginarySettings.View
+                {
+                    Centre = centre, Up = up, Right = right, Forward = forward, Section = section,
+                    Setting = Array.ConvertAll(c.setting, x => Mathf.RoundToInt(x)), Settings = settings,
+                    WidthLeft = c.width_left, WidthRight = c.width_right, TubeRadius = c.tube_radius, TubePivot = c.tube_pivot,
+                };
+                ImaginarySettings.Dress(root, view, $"Assets/Scenes/{file.name}/Ground.asset", grass);
+            }
+            else pitCells = Ground(root, centre, section, c.width_left, c.width_right, groundMaterial, grass);
 
             // The Aether behind the line, square to the road, its origin (the centre of mass)
             // CgHeight above it and a few centimetres more, so it settles rather than starts inside.
@@ -209,7 +232,15 @@ namespace CarRace.UnityGame.EditorTools
             var run = new SerializedObject(root.AddComponent<ImaginaryTrack>());
             run.FindProperty("track").objectReferenceValue = path;
             run.FindProperty("car").objectReferenceValue = car.GetComponent<CarController>();
+            run.FindProperty("views").objectReferenceValue = root.transform.Find(ImaginarySettings.ViewsName);
             run.ApplyModifiedPropertiesWithoutUndo();
+            var underground = root.GetComponent<Underground>();
+            if (underground != null)
+            {
+                var dark = new SerializedObject(underground);
+                dark.FindProperty("car").objectReferenceValue = car.GetComponent<CarController>();
+                dark.ApplyModifiedPropertiesWithoutUndo();
+            }
 
             // The road the wheels will stand on must be under the car where it starts.
             var ribbon = new RibbonGround(track) { Hint = start };
@@ -227,7 +258,8 @@ namespace CarRace.UnityGame.EditorTools
             EditorSceneManager.SaveScene(scene, scenePath);
             // The sky and sun last: the environment bake writes the scene's lighting data beside it.
             Light sun = Array.Find(UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None), l => l.type == LightType.Directional);
-            GraphicsSetup.SetUpSkyAndSun(sun, false);
+            // The imaginary circuit at golden hour, as the plan has it; the proving ground in daylight.
+            GraphicsSetup.SetUpSkyAndSun(sun, false, goldenHour: dressed);
             EditorSceneManager.SaveScene(scene, scenePath);
             SkidpadSceneBuilder.AddToBuildSettings(scenePath);
             RecordInCatalog(file.name, centre, file.length_m, Array.Find(Layouts, l => l.file == layout).badge ?? "Imaginary");
@@ -341,7 +373,7 @@ namespace CarRace.UnityGame.EditorTools
 
         /// <summary>Quads between each ring and the next, both windings with their own vertices,
         /// so the shell lights right from inside and out.</summary>
-        static void Extrude(List<Vector3> vertices, List<int> triangles, List<Vector3[]> rings)
+        internal static void Extrude(List<Vector3> vertices, List<int> triangles, List<Vector3[]> rings)
         {
             for (int r = 0; r + 1 < rings.Count; r++)
             {
@@ -358,7 +390,7 @@ namespace CarRace.UnityGame.EditorTools
             }
         }
 
-        static void AddMesh(string name, GameObject root, List<Vector3> vertices, List<int> triangles, Material material)
+        internal static GameObject AddMesh(string name, GameObject root, List<Vector3> vertices, List<int> triangles, Material material)
         {
             var mesh = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
             mesh.SetVertices(vertices);
@@ -369,6 +401,7 @@ namespace CarRace.UnityGame.EditorTools
             go.transform.SetParent(root.transform, false);
             go.AddComponent<MeshFilter>().sharedMesh = mesh;
             go.AddComponent<MeshRenderer>().sharedMaterial = material;
+            return go;
         }
 
         /// <summary>The thrusters' vapour: URP's particle material, soft and see-through, a
@@ -492,7 +525,8 @@ namespace CarRace.UnityGame.EditorTools
             return go;
         }
 
-        /// <summary>White lines just inside both edges, and a start line across the road.</summary>
+        /// <summary>White lines just inside both edges, a dashed line down the middle as every
+        /// concept render has, and a start line across the road.</summary>
         static void Paint(GameObject root, Vector3[] centre, Vector3[] up, Vector3[] right, Vector3[] forward,
                           float[] widthLeft, float[] widthRight, Func<int, bool> road, Material paint)
         {
@@ -503,17 +537,22 @@ namespace CarRace.UnityGame.EditorTools
             {
                 Vector3 lift = up[i] * PaintLiftM;
                 float leftOuter = -widthLeft[i] + LineInsetM, rightOuter = widthRight[i] - LineInsetM;
+                float middle = (widthRight[i] - widthLeft[i]) * 0.5f;
                 vertices.Add(centre[i] + lift + right[i] * leftOuter);
                 vertices.Add(centre[i] + lift + right[i] * (leftOuter + LineWidthM));
                 vertices.Add(centre[i] + lift + right[i] * (rightOuter - LineWidthM));
                 vertices.Add(centre[i] + lift + right[i] * rightOuter);
+                vertices.Add(centre[i] + lift + right[i] * (middle - CentreLineWidthM * 0.5f));
+                vertices.Add(centre[i] + lift + right[i] * (middle + CentreLineWidthM * 0.5f));
             }
             for (int i = 0; i < n; i++)
             {
                 if (!road(i)) continue;
-                int a = i * 4, b = ((i + 1) % n) * 4;
+                int a = i * 6, b = ((i + 1) % n) * 6;
                 for (int side = 0; side < 4; side += 2)
                     triangles.AddRange(new[] { a + side, b + side, b + side + 1, a + side, b + side + 1, a + side + 1 });
+                if (i % DashEverySamples < DashSamples)
+                    triangles.AddRange(new[] { a + 4, b + 4, b + 5, a + 4, b + 5, a + 5 });
             }
             // The start line, at sample 0, 0.8 m along the road.
             int s0 = vertices.Count;
@@ -605,7 +644,7 @@ namespace CarRace.UnityGame.EditorTools
 
         /// <summary>A box from the edge a to b, <paramref name="width"/> across it and
         /// <paramref name="depth"/> out from it, with its own vertices for flat faces.</summary>
-        static void Box(List<Vector3> vertices, List<int> triangles, Vector3 a, Vector3 b, Vector3 width, Vector3 depth)
+        internal static void Box(List<Vector3> vertices, List<int> triangles, Vector3 a, Vector3 b, Vector3 width, Vector3 depth)
         {
             Vector3 w = width * 0.5f;
             Vector3[] corners =
