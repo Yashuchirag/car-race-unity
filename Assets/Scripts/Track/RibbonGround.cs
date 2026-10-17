@@ -12,10 +12,11 @@ namespace CarRace.Track
     /// diagonals by up to 14 cm, a bump every 2 m that set the car chattering at 25 Hz in the tube.
     /// Probes look only at the road within Window samples of Hint, which whoever drives the car
     /// keeps at the car's sample: a loop and the Curl pass over road that is far along the lap but
-    /// near in space. The air sections have no road. A probe starting just under the surface
-    /// counts as touching it, as on flat ground.
+    /// near in space. The air sections have no road; over them the flight ceiling is measured
+    /// from the path's line across (IRoadBelow). A probe starting just under the surface counts as
+    /// touching it, as on flat ground.
     /// </summary>
-    public sealed class RibbonGround : IGround
+    public sealed class RibbonGround : IGround, IRoadBelow
     {
         readonly TrackData _track;
         public int Hint;
@@ -57,6 +58,13 @@ namespace CarRace.Track
                 }
             }
             return default;
+        }
+
+        public bool HeightOverGap(Vector3 position, out float height)
+        {
+            int a = _track.NearestFrom(Hint, position, Window);
+            height = position.Y - _track.Centre[a].Y;
+            return _track.IsAir(a);
         }
 
         static float Lerp(float a, float b, float u) => a + (b - a) * u;

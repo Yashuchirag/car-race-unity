@@ -43,6 +43,19 @@ namespace CarRace.Vehicle
         GroundHit Probe(Vector3 origin, Vector3 direction, float maxDistance, float radius);
     }
 
+    /// <summary>
+    /// A ground that knows where its road runs across a gap, where there is no road to probe. The
+    /// flight ceiling is "25 m above the road", so over a gap it is measured from the road's line
+    /// across: measured straight down instead, it found the floor of a deep chasm out of reach,
+    /// or nothing, and a car could climb as high as its air allowed.
+    /// </summary>
+    public interface IRoadBelow
+    {
+        /// <summary>How far <paramref name="position"/> is above the road's line where the road
+        /// crosses a gap; false anywhere else, where a probe straight down finds the road.</summary>
+        bool HeightOverGap(Vector3 position, out float height);
+    }
+
     /// <summary>Force and torque accumulated over one step, in world space.</summary>
     public struct Wrench
     {

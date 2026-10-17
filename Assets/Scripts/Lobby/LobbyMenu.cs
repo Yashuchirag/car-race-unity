@@ -51,10 +51,13 @@ namespace CarRace.UnityGame
         const int MaxLaps = 20;
         string _localAddresses;
         readonly List<TrackCatalog.Entry> _circuits = new List<TrackCatalog.Entry>();
+        readonly List<TrackCatalog.Entry> _imaginary = new List<TrackCatalog.Entry>();
+        bool _imaginaryMode;     // PLAY starts the chosen imaginary circuit rather than a race
         readonly Dictionary<string, Texture2D> _outlines = new Dictionary<string, Texture2D>();
         int _outlinePixels;
 
         const string TrackKey = "CarRace.Track";
+        const string ImaginaryKey = "CarRace.Imaginary";
 
         /// <summary>The chosen circuit's scene, kept between sessions; the first on offer if
         /// the saved one is no longer built.</summary>
@@ -72,14 +75,30 @@ namespace CarRace.UnityGame
             }
         }
 
+        /// <summary>The chosen imaginary circuit's scene, as ChosenScene is the chosen circuit's.</summary>
+        string ChosenImaginary
+        {
+            get
+            {
+                string saved = PlayerPrefs.GetString(ImaginaryKey, "");
+                return _imaginary.Exists(c => c.scene == saved) ? saved : _imaginary.Count > 0 ? _imaginary[0].scene : "";
+            }
+            set
+            {
+                PlayerPrefs.SetString(ImaginaryKey, value);
+                PlayerPrefs.Save();
+            }
+        }
+
         void Awake()
         {
             // No GUILayout here: skip the layout pass Unity would otherwise run before each event.
             useGUILayout = false;
-            // Only circuits that are in this build can be offered.
+            // Only circuits that are in this build can be offered; the imaginary ones under IMAGINARY.
             if (catalog == null) return;
             foreach (var entry in catalog.entries)
-                if (SceneUtility.GetBuildIndexByScenePath($"Assets/Scenes/{entry.scene}.unity") >= 0) _circuits.Add(entry);
+                if (SceneUtility.GetBuildIndexByScenePath($"Assets/Scenes/{entry.scene}.unity") >= 0)
+                    (entry.imaginary ? _imaginary : _circuits).Add(entry);
         }
 
         void OnDestroy()
@@ -164,7 +183,7 @@ namespace CarRace.UnityGame
             // benchmark always races the same one.
             string[] args = Environment.GetCommandLineArgs();
             int i = Array.IndexOf(args, "-track");
-            string scene = i >= 0 && i + 1 < args.Length ? args[i + 1] : ChosenScene;
+            string scene = i >= 0 && i + 1 < args.Length ? args[i + 1] : _imaginaryMode ? ChosenImaginary : ChosenScene;
             if (string.IsNullOrEmpty(scene)) return;
             GameAudio.Confirm();
             SceneManager.LoadScene(scene);

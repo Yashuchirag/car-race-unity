@@ -96,11 +96,18 @@ namespace CarRace.Track
                 else
                 {
                     // Height of the path, a little over it so the car settles onto the road ahead
-                    // from above rather than meeting its edge, and how fast it falls at the car's speed.
+                    // from above rather than meeting its edge, how fast it falls at the car's speed,
+                    // and how fast that changes: a long jump's path levels off before the far rim,
+                    // and without that the car came in a metre low and met the rim's edge.
                     float wantY = track.Centre[index].Y + cfg.CgHeight + 0.6f;
-                    float slope = (track.Centre[track.Wrap(index + 1)].Y - track.Centre[track.Wrap(index - 1)].Y) / (2f * track.SampleSpacingM);
-                    float wantClimb = slope * MathF.Max(Vector3.Dot(b.Velocity, path), 0f);
-                    force = sim.CurrentMass * (Physics.Gravity + 2.5f * (wantY - b.Position.Y) + 3f * (wantClimb - b.Velocity.Y));
+                    float ds = track.SampleSpacingM;
+                    float before = track.Centre[track.Wrap(index - 1)].Y, after = track.Centre[track.Wrap(index + 1)].Y;
+                    float slope = (after - before) / (2f * ds);
+                    float bend = (after - 2f * track.Centre[index].Y + before) / (ds * ds);
+                    float onward = MathF.Max(Vector3.Dot(b.Velocity, path), 0f);
+                    float wantClimb = slope * onward;
+                    force = sim.CurrentMass * (Physics.Gravity + bend * onward * onward
+                                               + 2.5f * (wantY - b.Position.Y) + 3f * (wantClimb - b.Velocity.Y));
                 }
                 input.Lift = Math.Clamp(force / upY / cfg.ThrustLiftN, 0f, 1f);
             }

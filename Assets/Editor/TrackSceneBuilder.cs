@@ -111,7 +111,7 @@ namespace CarRace.UnityGame.EditorTools
             ["spa"] = 193.311f, ["suzuka"] = 169.529f, ["testcircuit"] = 62.260f,
         };
 
-        const string CatalogPath = "Assets/Settings/TrackCatalog.asset";
+        internal const string CatalogPath = "Assets/Settings/TrackCatalog.asset";
 
         [Serializable] class Polyline { public float[] x, y, z, width_left, width_right; }
         [Serializable] class Corner { public float apex_s; public string direction; public int number; }

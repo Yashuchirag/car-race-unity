@@ -7,15 +7,17 @@ using UnityEngine;
 namespace CarRace.UnityGame
 {
     /// <summary>
-    /// The lobby's layout, a game menu over the garage: the title and three tabs across the top
-    /// (RACE, GARAGE, MULTIPLAYER) with SETTINGS and QUIT; one glass panel on the left holding the
+    /// The lobby's layout, a game menu over the garage: the title and four tabs across the top
+    /// (RACE, IMAGINARY, GARAGE, MULTIPLAYER) with SETTINGS and QUIT; one glass panel on the left holding the
     /// chosen tab, which slides and fades in when the tab changes; the view buttons for the
     /// orbiting camera (LobbyCamera) at the bottom right; and along the foot a bar with the
     /// chosen circuit and car and PLAY.
     ///
     /// RACE: the chosen circuit large, its corners numbered as the track data numbers them, with arrows and
     /// a row of every circuit to choose from; its length, corners and your best lap there; then
-    /// the race settings. GARAGE: the body, the paint (the palette, or any colour from hue,
+    /// the race settings. IMAGINARY: the imaginary circuits (PLAN_IMAGINARY_CIRCUIT.md), each a
+    /// time trial in the Aether; opening it makes PLAY start the chosen one, and opening RACE
+    /// again a race. GARAGE: the body, the paint (the palette, or any colour from hue,
     /// saturation and brightness sliders), the car's performance worked out from its physics
     /// with your setup for the chosen circuit, and SETUP. MULTIPLAYER: LAN play.
     ///
@@ -24,8 +26,8 @@ namespace CarRace.UnityGame
     /// </summary>
     public sealed partial class LobbyMenu
     {
-        enum Tab { Race, Garage, Multiplayer }
-        static readonly string[] TabNames = { "RACE", "GARAGE", "MULTIPLAYER" };
+        enum Tab { Race, Imaginary, Garage, Multiplayer }
+        static readonly string[] TabNames = { "RACE", "IMAGINARY", "GARAGE", "MULTIPLAYER" };
         const float CarYaw = 345f;
         const float SlideSeconds = 0.3f;
 
@@ -73,6 +75,7 @@ namespace CarRace.UnityGame
             Color.RGBToHSV(PlayerSetup.Colour, out _hue, out _saturation, out _brightness);
 
             if (int.TryParse(LanSession.Flag("-lobbyTab"), out int tab)) _tab = (Tab)Mathf.Clamp(tab, 0, TabNames.Length - 1);
+            _imaginaryMode = _tab == Tab.Imaginary;
             string view = LanSession.Flag("-lobbyView");
             if (_orbit != null && !string.IsNullOrEmpty(view) && System.Enum.TryParse(view, true, out LobbyCamera.View chosen))
                 _orbit.Show(chosen);
@@ -119,6 +122,7 @@ namespace CarRace.UnityGame
             switch (_tab)
             {
                 case Tab.Race: RaceTab(area); break;
+                case Tab.Imaginary: ImaginaryTab(area); break;
                 case Tab.Garage: GarageTab(area); break;
                 default: PlayersContent(area); break;
             }
@@ -193,6 +197,9 @@ namespace CarRace.UnityGame
                     _tab = (Tab)i;
                     _tabChangedAt = Time.unscaledTime;
                     GUIUtility.keyboardControl = 0;
+                    // PLAY follows the last of RACE and IMAGINARY to be opened.
+                    if (_tab == Tab.Race) _imaginaryMode = false;
+                    if (_tab == Tab.Imaginary) _imaginaryMode = true;
                 }
             }
             Hud.Fill(new Rect(_underlineX + Hud.Px(24f), strip.yMax - gap - Hud.Px(5f), _underlineWidth - Hud.Px(48f), Hud.Px(3f)), Accent);
@@ -331,6 +338,99 @@ namespace CarRace.UnityGame
             ChosenScene = scene;
             if (LanSession.Active) LanSession.Current.Host?.SetTrack(scene);
             _statsFor = null;
+        }
+
+        // ------------------------------------------------------------------ IMAGINARY
+
+        /// <summary>
+        /// The imaginary circuits: the chosen one large with arrows, its length and your best lap,
+        /// a row of all of them, and how the Aether flies. Each is a time trial, alone, as many laps
+        /// as you like; the circuits' race settings do not apply.
+        /// </summary>
+        void ImaginaryTab(Rect area)
+        {
+            float y = area.y, gap = Hud.Px(8f);
+            int index = Mathf.Max(0, _imaginary.FindIndex(c => c.scene == ChosenImaginary));
+            Section(area, ref y, "IMAGINARY", _imaginary.Count > 0 ? $"{index + 1} OF {_imaginary.Count}" : null);
+            if (_imaginary.Count == 0)
+            {
+                GUI.Label(new Rect(area.x, y, area.width, Hud.Px(60f)), "None in this build. Build one with CarRace, Build Imaginary Circuit.", _small);
+                return;
+            }
+            TrackCatalog.Entry entry = _imaginary[index];
+
+            var box = new Rect(area.x, y, area.width, Hud.Px(250f));
+            Hud.Rounded(box, Row);
+            Preview(entry, box);
+            var badge = new Rect(box.x + Hud.Px(12f), box.y + Hud.Px(12f), _caption.CalcSize(new GUIContent(entry.theme.ToUpperInvariant())).x + Hud.Px(24f), Hud.Px(26f));
+            Hud.Rounded(badge, new Color(1f, 1f, 1f, 0.12f));
+            _caption.alignment = TextAnchor.MiddleCenter;
+            GUI.Label(badge, entry.theme.ToUpperInvariant(), _caption);
+            _caption.alignment = TextAnchor.MiddleLeft;
+            if (_imaginary.Count > 1)
+            {
+                float arrow = Hud.Px(44f);
+                if (Button(new Rect(box.x + Hud.Px(10f), box.center.y - arrow / 2f, arrow, arrow), "◀", true, back: true))
+                    ChooseImaginary(_imaginary[(index + _imaginary.Count - 1) % _imaginary.Count].scene);
+                if (Button(new Rect(box.xMax - Hud.Px(10f) - arrow, box.center.y - arrow / 2f, arrow, arrow), "▶", true, back: true))
+                    ChooseImaginary(_imaginary[(index + 1) % _imaginary.Count].scene);
+            }
+            y = box.yMax + Hud.Px(10f);
+
+            GUI.Label(new Rect(area.x, y, area.width, Hud.Px(36f)), entry.displayName, _big);
+            y += Hud.Px(40f);
+
+            float best = PlayerPrefs.GetFloat($"CarRace.BestLap.{entry.displayName}", -1f);
+            var facts = new (string caption, string value)[]
+            {
+                ("LENGTH", $"{entry.lengthKm:0.0} km"),
+                ("CAR", "AETHER"),
+                ("YOUR BEST", best > 0f ? $"{Mathf.FloorToInt(best / 60f)}:{best % 60f:00.000}" : "NO LAP YET"),
+            };
+            float factWidth = (area.width - 2f * gap) / 3f;
+            for (int i = 0; i < facts.Length; i++)
+            {
+                var fact = new Rect(area.x + i * (factWidth + gap), y, factWidth, Hud.Px(58f));
+                Hud.Rounded(fact, Row);
+                GUI.Label(new Rect(fact.x + Hud.Px(12f), fact.y + Hud.Px(6f), fact.width, Hud.Px(18f)), facts[i].caption, _caption);
+                GUI.Label(new Rect(fact.x + Hud.Px(12f), fact.y + Hud.Px(24f), fact.width, Hud.Px(28f)), facts[i].value, _value);
+            }
+            y += Hud.Px(70f);
+
+            float thumbWidth = (area.width - (_imaginary.Count - 1) * gap) / Mathf.Max(1, _imaginary.Count);
+            int pixels = Mathf.RoundToInt(Hud.Px(52f));
+            if (pixels != _outlinePixels)
+            {
+                foreach (var texture in _outlines.Values) Destroy(texture);
+                _outlines.Clear();
+                _outlinePixels = pixels;
+            }
+            for (int i = 0; i < _imaginary.Count; i++)
+            {
+                var thumb = new Rect(area.x + i * (thumbWidth + gap), y, thumbWidth, Hud.Px(64f));
+                bool selected = i == index;
+                float glow = Glow("imaginary" + i, thumb, thumb.Contains(Event.current.mousePosition));
+                Hud.Rounded(thumb, selected ? new Color(Accent.r, Accent.g, Accent.b, 0.35f) : new Color(1f, 1f, 1f, 0.08f + 0.1f * glow));
+                if (selected) Hud.Fill(new Rect(thumb.x + Hud.Px(10f), thumb.yMax - Hud.Px(5f), thumb.width - Hud.Px(20f), Hud.Px(3f)), Accent);
+                if (!_outlines.TryGetValue(_imaginary[i].scene, out Texture2D outline))
+                    _outlines[_imaginary[i].scene] = outline = OutlineTexture(_imaginary[i].outline, pixels);
+                GUI.DrawTexture(new Rect(thumb.center.x - pixels * 0.5f, thumb.center.y - pixels * 0.5f, pixels, pixels), outline);
+                _hover.Watch(thumb);
+                if (GUI.Button(thumb, GUIContent.none, GUIStyle.none)) ChooseImaginary(_imaginary[i].scene);
+            }
+            y += Hud.Px(82f);
+
+            Section(area, ref y, "TIME TRIAL IN THE AETHER");
+            GUI.Label(new Rect(area.x, y, area.width, Hud.Px(130f)),
+                      "Alone, as many laps as you like. Shift boosts, F lifts (hold to climb, let go to come down), " +
+                      "V turns the fan off and on, T the flight assist. The air refills with the wheels on the road, " +
+                      "and the car flies no higher than 25 m over it. R puts you back on level road.", _small);
+        }
+
+        void ChooseImaginary(string scene)
+        {
+            GameAudio.Select();
+            ChosenImaginary = scene;
         }
 
         /// <summary>The circuit drawn large in <paramref name="box"/>, a dot on the start line, and
@@ -646,10 +746,11 @@ namespace CarRace.UnityGame
             Block(bar);
             float pad = Hud.Px(18f);
 
-            // The circuit.
+            // The circuit, or under IMAGINARY the imaginary circuit.
             bool lan = LanSession.Active;
-            string scene = lan && LanSession.Current.Lobby != null ? LanSession.Current.Lobby.Track : ChosenScene;
-            TrackCatalog.Entry entry = _circuits.Find(c => c.scene == scene);
+            bool imaginary = _imaginaryMode && !lan;
+            string scene = lan && LanSession.Current.Lobby != null ? LanSession.Current.Lobby.Track : imaginary ? ChosenImaginary : ChosenScene;
+            TrackCatalog.Entry entry = (imaginary ? _imaginary : _circuits).Find(c => c.scene == scene);
             float x = bar.x + pad;
             if (entry != null)
             {
@@ -661,7 +762,8 @@ namespace CarRace.UnityGame
                 int laps = lan && LanSession.Current.Lobby != null ? LanSession.Current.Lobby.Laps : RaceSettings.Laps;
                 GUI.Label(new Rect(x, bar.y + Hud.Px(16f), Hud.Px(420f), Hud.Px(34f)), entry.displayName, _big);
                 GUI.Label(new Rect(x, bar.y + Hud.Px(52f), Hud.Px(420f), Hud.Px(24f)),
-                          $"{laps} {(laps == 1 ? "LAP" : "LAPS")}  ·  {entry.lengthKm:0.0} KM  ·  {entry.theme.ToUpperInvariant()}", _caption);
+                          imaginary ? $"TIME TRIAL  ·  {entry.lengthKm:0.0} KM  ·  {entry.theme.ToUpperInvariant()}"
+                                    : $"{laps} {(laps == 1 ? "LAP" : "LAPS")}  ·  {entry.lengthKm:0.0} KM  ·  {entry.theme.ToUpperInvariant()}", _caption);
             }
 
             // The car: a button to the GARAGE tab's paint, lit as the mouse comes over it.
@@ -673,7 +775,8 @@ namespace CarRace.UnityGame
             if (carGlow > 0f) Hud.Rounded(carButton, new Color(1f, 1f, 1f, 0.1f * carGlow));
             Hud.Rounded(new Rect(carX - Hud.Px(2f), bar.center.y - dot / 2f - Hud.Px(2f), dot + Hud.Px(4f), dot + Hud.Px(4f)), new Color(1f, 1f, 1f, 0.5f));
             Hud.Rounded(new Rect(carX, bar.center.y - dot / 2f, dot, dot), PlayerSetup.Colour);
-            string body = CarDesigns.Count > 0 ? CarDesigns.NameOf(PlayerSetup.DesignIndex) : "Car";
+            // The imaginary circuits are driven in the Aether, whatever the body chosen for a race.
+            string body = imaginary ? "Aether" : CarDesigns.Count > 0 ? CarDesigns.NameOf(PlayerSetup.DesignIndex) : "Car";
             GUI.Label(new Rect(carX + dot + Hud.Px(14f), bar.y + Hud.Px(16f), Hud.Px(360f), Hud.Px(34f)), body, _big);
             GUI.Label(new Rect(carX + dot + Hud.Px(14f), bar.y + Hud.Px(52f), Hud.Px(360f), Hud.Px(24f)),
                       PlayerSetup.ColourName.ToUpperInvariant(), _caption);

@@ -25,8 +25,8 @@ namespace CarRace.UnityGame.EditorTools
                 var scenes = new System.Collections.Generic.List<string> { "Assets/Scenes/Lobby.unity" };
                 foreach (string file in System.IO.Directory.GetFiles("Assets/Scenes", "Track *.unity"))
                     scenes.Add(file.Replace('\\', '/'));
-                // The imaginary circuit's proving ground, opened with -track "Proving Ground".
-                if (System.IO.File.Exists(ProvingGroundBuilder.ScenePath)) scenes.Add(ProvingGroundBuilder.ScenePath);
+                // The imaginary circuit and its proving ground, offered under IMAGINARY.
+                scenes.AddRange(ImaginaryTrackBuilder.BuiltScenes());
                 return scenes.ToArray();
             }
         }
@@ -42,11 +42,16 @@ namespace CarRace.UnityGame.EditorTools
         [MenuItem("CarRace/Build Windows Development Player")]
         public static void BuildWindowsDevelopment() => Build(DevelopmentOutput, BuildOptions.Development);
 
-        /// <summary>The proving ground alone, opening straight onto it: quick to build, and for
-        /// driving the Aether before the imaginary circuit has a place in the lobby.</summary>
+        /// <summary>The proving ground alone, opening straight onto it: quick to build, for
+        /// testing the Aether without the lobby.</summary>
         [MenuItem("CarRace/Build Proving Ground Player")]
         public static void BuildProvingGround() => Build("Builds/ProvingGround/CarRace.exe", BuildOptions.None,
-                                                         new[] { ProvingGroundBuilder.ScenePath });
+                                                         new[] { ImaginaryTrackBuilder.ScenePath("Proving Ground") });
+
+        /// <summary>The imaginary circuit alone, opening straight onto it, as the proving ground's.</summary>
+        [MenuItem("CarRace/Build Imaginary Circuit Player")]
+        public static void BuildImaginaryCircuit() => Build("Builds/ImaginaryCircuit/CarRace.exe", BuildOptions.None,
+                                                            new[] { ImaginaryTrackBuilder.ScenePath("Imaginary Circuit") });
 
         static void Build(string output, BuildOptions buildOptions, string[] scenes = null)
         {

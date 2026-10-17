@@ -22,6 +22,8 @@ namespace CarRace.UnityGame
             public Vector2[] outline = new Vector2[0];
             [Tooltip("Where each corner's number goes, in the outline's square, in order from the start line.")]
             public Vector2[] corners = new Vector2[0];
+            [Tooltip("An authored 3D layout (PLAN_IMAGINARY_CIRCUIT.md): offered under IMAGINARY as a time trial in the Aether, not under RACE.")]
+            public bool imaginary;
         }
 
         public List<Entry> entries = new List<Entry>();

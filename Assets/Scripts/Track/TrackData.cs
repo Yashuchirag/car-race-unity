@@ -62,7 +62,7 @@ namespace CarRace.Track
         public float[] PlannedSpeed;
 
         public const byte SectionRoad = 0, SectionTube = 1, SectionWall = 2, SectionLoop = 3,
-                          SectionCurl = 4, SectionFlight = 5, SectionGap = 6;
+                          SectionCurl = 4, SectionFlight = 5, SectionGap = 6, SectionTunnel = 7;
 
         public bool Is3D => Up != null;
 

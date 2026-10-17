@@ -11,23 +11,45 @@ using CarRace.Vehicle;
 namespace CarRace.UnityGame.EditorTools
 {
     /// <summary>
-    /// Builds the proving ground (PLAN_IMAGINARY_CIRCUIT.md, stage 3) from Assets/Tracks/proving.json,
-    /// an authored 3D layout from Tools/trackgen/layout3d.py: CarRace, Build Proving Ground.
+    /// Builds the scenes of the authored 3D layouts (PLAN_IMAGINARY_CIRCUIT.md) from their files in
+    /// Assets/Tracks, made by Tools/trackgen/layout3d.py: the imaginary circuit, CarRace, Build
+    /// Imaginary Circuit, and the proving ground with one of each of its elements, CarRace, Build
+    /// Proving Ground. Each is a time trial in the Aether, offered under IMAGINARY in the lobby.
     ///
     /// Grey, as the plan has it until the settings are dressed: the road as a slab that follows the
     /// layout's up onto the walls, round the loop and over upside down, white edge lines and a start
     /// line, an open lattice round each tube so its road can be seen from outside and the sky from
-    /// inside, a pit under the gap, grass to the horizon, and the Aether on the start. The wheels
-    /// stand on the layout's road as the harness's do (ProvingGround, CarController.UseRoad); the
+    /// inside, a concrete shell over each tunnel between two settings, columns under raised road, a
+    /// pit under a gap near the ground, grass to the horizon, and the Aether on the start. The wheels
+    /// stand on the layout's road as the harness's do (ImaginaryTrack, CarController.UseRoad); the
     /// slab's collider is for the car's body, and for its wheels only where the road has none.
     ///
     /// Headless: Unity.exe -batchmode -quit -projectPath D:\Dev\CarRace -executeMethod
-    /// CarRace.UnityGame.EditorTools.ProvingGroundBuilder.BuildFromCommandLine
+    /// CarRace.UnityGame.EditorTools.ImaginaryTrackBuilder.BuildFromCommandLine [-layout journey]
     /// </summary>
-    public static class ProvingGroundBuilder
+    public static class ImaginaryTrackBuilder
     {
-        const string JsonPath = "Assets/Tracks/proving.json";
-        public const string ScenePath = "Assets/Scenes/Proving Ground.unity";
+        /// <summary>The layouts, by their file in Assets/Tracks, and the badge their lobby card wears.</summary>
+        public static readonly (string file, string badge)[] Layouts =
+        {
+            ("journey", "Eight settings"), ("proving", "Test layout"),
+        };
+
+        /// <summary>A layout's scene, named for it as the circuits' are.</summary>
+        public static string ScenePath(string name) => $"Assets/Scenes/{name}.unity";
+
+        /// <summary>The scenes built so far, for the player build.</summary>
+        public static IEnumerable<string> BuiltScenes()
+        {
+            foreach (var (file, _) in Layouts)
+            {
+                var json = AssetDatabase.LoadAssetAtPath<TextAsset>($"Assets/Tracks/{file}.json");
+                if (json == null) continue;
+                string scene = ScenePath(JsonUtility.FromJson<File3D>(json.text).name);
+                if (File.Exists(scene)) yield return scene;
+            }
+        }
+
         const string AetherPath = "Assets/Cars/Aether.asset";
         const string RoadMaterialPath = "Assets/Materials/Road.mat";
         const string ConcreteMaterialPath = "Assets/Materials/ProvingConcrete.mat";
@@ -42,29 +64,40 @@ namespace CarRace.UnityGame.EditorTools
         const float LineWidthM = 0.2f, LineInsetM = 0.25f, PaintLiftM = 0.02f;
         const int StartBehindSamples = 6;       // the car starts 12 m behind the line
         const float GroundY = -0.06f, GroundCellM = 10f, GroundMarginM = 400f;
-        const float PitDepthM = 25f, PitBesideM = 6f;
+        const float PitDepthM = 25f, PitBesideM = 6f, PitBelowRoadM = 5f;
+        const float TunnelHeightM = 7f, TunnelWallGapM = 1.5f;
+        const int SupportEverySamples = 15;      // 30 m
+        const float SupportSideM = 3f, SupportFromM = 3f;
         const int RingEverySamples = 5, RingSegments = 32, Ribs = 8;
         const float RingWidthM = 0.6f, RingDepthM = 0.3f, RibWidthM = 0.35f, TubeClearM = 0.6f;
 
-        [Serializable] class Line3D { public float[] x, y, z, width_left, width_right, up_x, up_y, up_z, section, tube_radius, tube_pivot, speed_ms; }
+        [Serializable] class Line3D { public float[] x, y, z, width_left, width_right, up_x, up_y, up_z, section, tube_radius, tube_pivot, setting, speed_ms; }
         [Serializable] class File3D { public string name; public float sample_spacing_m, length_m; public Line3D centerline, racing_line; }
 
+        /// <summary>Every layout, or the one -layout names.</summary>
         public static void BuildFromCommandLine()
         {
-            Build();
+            string[] args = Environment.GetCommandLineArgs();
+            int i = Array.IndexOf(args, "-layout");
+            if (i >= 0 && i + 1 < args.Length) Build(args[i + 1]);
+            else foreach (var (file, _) in Layouts) Build(file);
             AssetDatabase.SaveAssets();
         }
 
-        [MenuItem("CarRace/Build Proving Ground")]
-        public static void Build()
+        [MenuItem("CarRace/Build Imaginary Circuit")] static void Journey() => Build("journey");
+        [MenuItem("CarRace/Build Proving Ground")] static void Proving() => Build("proving");
+
+        public static void Build(string layout)
         {
-            var json = AssetDatabase.LoadAssetAtPath<TextAsset>(JsonPath);
+            string jsonPath = $"Assets/Tracks/{layout}.json";
+            var json = AssetDatabase.LoadAssetAtPath<TextAsset>(jsonPath);
             if (json == null)
-                throw new FileNotFoundException($"{JsonPath} not found. Copy the repo's Tracks_Data/proving.json into Assets/Tracks; see Unity/README.md.");
+                throw new FileNotFoundException($"{jsonPath} not found. Copy the repo's Tracks_Data/{layout}.json into Assets/Tracks; see Unity/README.md.");
             var file = JsonUtility.FromJson<File3D>(json.text);
             var c = file.centerline;
             if (c.up_x == null || c.up_x.Length != c.x.Length || file.racing_line.speed_ms == null)
-                throw new InvalidDataException($"{JsonPath} is not an authored 3D layout: it has no up vectors or planned speeds.");
+                throw new InvalidDataException($"{jsonPath} is not an authored 3D layout: it has no up vectors or planned speeds.");
+            string scenePath = ScenePath(file.name);
 
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo()) return;
             int carLayer = SkidpadSceneBuilder.EnsureLayer(SkidpadSceneBuilder.CarLayerName);
@@ -132,6 +165,8 @@ namespace CarRace.UnityGame.EditorTools
             GameObject road = RoadSlab(root, centre, up, right, c.width_left, c.width_right, Road, roadMaterial, concrete, asphalt);
             Paint(root, centre, up, right, forward, c.width_left, c.width_right, Road, paint);
             int rings = Tubes(root, centre, up, section, c.tube_pivot, c.width_left, c.width_right, tubeMaterial);
+            int tunnels = Tunnels(root, centre, up, right, section, c.width_left, c.width_right, concrete);
+            int supports = Supports(root, centre, up, forward, right, section, concrete);
             int pitCells = Ground(root, centre, section, c.width_left, c.width_right, groundMaterial, grass);
 
             // The Aether behind the line, square to the road, its origin (the centre of mass)
@@ -171,10 +206,10 @@ namespace CarRace.UnityGame.EditorTools
             recovery.FindProperty("cgHeight").floatValue = aether.cgHeight;
             recovery.ApplyModifiedPropertiesWithoutUndo();
 
-            var proving = new SerializedObject(root.AddComponent<ProvingGround>());
-            proving.FindProperty("track").objectReferenceValue = path;
-            proving.FindProperty("car").objectReferenceValue = car.GetComponent<CarController>();
-            proving.ApplyModifiedPropertiesWithoutUndo();
+            var run = new SerializedObject(root.AddComponent<ImaginaryTrack>());
+            run.FindProperty("track").objectReferenceValue = path;
+            run.FindProperty("car").objectReferenceValue = car.GetComponent<CarController>();
+            run.ApplyModifiedPropertiesWithoutUndo();
 
             // The road the wheels will stand on must be under the car where it starts.
             var ribbon = new RibbonGround(track) { Hint = start };
@@ -188,13 +223,14 @@ namespace CarRace.UnityGame.EditorTools
             if (camera != null) camera.farClipPlane = 5000f;
             GraphicsSetup.AddPostProcessing(root, camera);
 
-            Directory.CreateDirectory(Path.GetDirectoryName(ScenePath));
-            EditorSceneManager.SaveScene(scene, ScenePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(scenePath));
+            EditorSceneManager.SaveScene(scene, scenePath);
             // The sky and sun last: the environment bake writes the scene's lighting data beside it.
             Light sun = Array.Find(UnityEngine.Object.FindObjectsByType<Light>(FindObjectsSortMode.None), l => l.type == LightType.Directional);
             GraphicsSetup.SetUpSkyAndSun(sun, false);
-            EditorSceneManager.SaveScene(scene, ScenePath);
-            SkidpadSceneBuilder.AddToBuildSettings(ScenePath);
+            EditorSceneManager.SaveScene(scene, scenePath);
+            SkidpadSceneBuilder.AddToBuildSettings(scenePath);
+            RecordInCatalog(file.name, centre, file.length_m, Array.Find(Layouts, l => l.file == layout).badge ?? "Imaginary");
             Selection.activeGameObject = car;
 
             int inverted = 0, walls = 0;
@@ -204,9 +240,135 @@ namespace CarRace.UnityGame.EditorTools
                 if (up[i].y < -0.5f) inverted++;
                 else if (Mathf.Abs(up[i].y) < 0.5f) walls++;
             }
-            Debug.Log($"{file.name} built at {ScenePath}: {file.length_m:0} m, {walls * file.sample_spacing_m:0} m on a wall, " +
-                      $"{inverted * file.sample_spacing_m:0} m upside down, {rings} tube rings, {pitCells} pit cells under the gap. " +
-                      "Press Play; -autopilot drives it.");
+            Debug.Log($"{file.name} built at {scenePath}: {file.length_m:0} m, {walls * file.sample_spacing_m:0} m on a wall, " +
+                      $"{inverted * file.sample_spacing_m:0} m upside down, {rings} tube rings, {tunnels} tunnels, {supports} columns, " +
+                      $"{pitCells} pit cells under the gaps. Press Play; -autopilot drives it.");
+        }
+
+        /// <summary>This layout's card under IMAGINARY in the lobby: name, length, badge and
+        /// outline, fitted into a unit square as the circuits' are (TrackSceneBuilder).</summary>
+        static void RecordInCatalog(string name, Vector3[] centre, float lengthM, string badge)
+        {
+            var catalog = AssetDatabase.LoadAssetAtPath<TrackCatalog>(TrackSceneBuilder.CatalogPath);
+            if (catalog == null)
+            {
+                catalog = ScriptableObject.CreateInstance<TrackCatalog>();
+                Directory.CreateDirectory(Path.GetDirectoryName(TrackSceneBuilder.CatalogPath));
+                AssetDatabase.CreateAsset(catalog, TrackSceneBuilder.CatalogPath);
+            }
+            float minX = float.MaxValue, maxX = float.MinValue, minZ = float.MaxValue, maxZ = float.MinValue;
+            foreach (Vector3 p in centre) { minX = Mathf.Min(minX, p.x); maxX = Mathf.Max(maxX, p.x); minZ = Mathf.Min(minZ, p.z); maxZ = Mathf.Max(maxZ, p.z); }
+            float span = Mathf.Max(maxX - minX, maxZ - minZ);
+            var offset = new Vector2((span - (maxX - minX)) * 0.5f, (span - (maxZ - minZ)) * 0.5f);
+            int step = Mathf.Max(1, centre.Length / 240);
+            var outline = new List<Vector2>();
+            for (int i = 0; i < centre.Length; i += step)
+                outline.Add((new Vector2(centre[i].x - minX, centre[i].z - minZ) + offset) / span);
+
+            var entry = catalog.entries.Find(e => e.scene == name);
+            if (entry == null) catalog.entries.Add(entry = new TrackCatalog.Entry { scene = name });
+            entry.displayName = name;
+            entry.theme = badge;
+            entry.lengthKm = lengthM / 1000f;
+            entry.outline = outline.ToArray();
+            entry.corners = new Vector2[0];
+            entry.imaginary = true;
+            catalog.entries.Sort((a, b) => string.CompareOrdinal(a.displayName, b.displayName));
+            EditorUtility.SetDirty(catalog);
+            AssetDatabase.SaveAssets();
+        }
+
+        /// <summary>
+        /// A concrete shell over each tunnel, the covered road that joins two settings and hides
+        /// the change of world: walls TunnelWallGapM out from the road's edges and a roof
+        /// TunnelHeightM over it, following the road up and round, seen from inside and out.
+        /// Returns the number of tunnels.
+        /// </summary>
+        static int Tunnels(GameObject root, Vector3[] centre, Vector3[] up, Vector3[] right, byte[] section,
+                           float[] widthLeft, float[] widthRight, Material material)
+        {
+            int n = centre.Length, count = 0;
+            var vertices = new List<Vector3>();
+            var triangles = new List<int>();
+            for (int first = 0; first < n; first++)
+            {
+                if (section[first] != TrackData.SectionTunnel || section[(first - 1 + n) % n] == TrackData.SectionTunnel) continue;
+                int last = first;
+                while (section[(last + 1) % n] == TrackData.SectionTunnel && last - first < n) last++;
+                var rings = new List<Vector3[]>();
+                for (int i = first; i <= last + 1; i++)
+                {
+                    int k = i % n;
+                    Vector3 l = centre[k] - right[k] * (widthLeft[k] + TunnelWallGapM), r = centre[k] + right[k] * (widthRight[k] + TunnelWallGapM);
+                    Vector3 below = -up[k] * ThicknessM, over = up[k] * TunnelHeightM;
+                    rings.Add(new[] { l + below, l + over, r + over, r + below });
+                }
+                Extrude(vertices, triangles, rings);
+                count++;
+                first = last;
+            }
+            AddMesh("Tunnels", root, vertices, triangles, material);
+            return count;
+        }
+
+        /// <summary>
+        /// Square concrete columns under raised road, every SupportEverySamples where the road's
+        /// underside is more than SupportFromM over the ground and the road is near level: not
+        /// under a loop or the Curl, whose road is overhead, nor in a tube, nor where it flies.
+        /// Returns the number of columns.
+        /// </summary>
+        static int Supports(GameObject root, Vector3[] centre, Vector3[] up, Vector3[] forward, Vector3[] right,
+                            byte[] section, Material material)
+        {
+            var vertices = new List<Vector3>();
+            var triangles = new List<int>();
+            int count = 0;
+            for (int i = 0; i < centre.Length; i += SupportEverySamples)
+            {
+                byte kind = section[i];
+                if (kind != TrackData.SectionRoad && kind != TrackData.SectionTunnel && kind != TrackData.SectionWall) continue;
+                float top = centre[i].y - ThicknessM;
+                if (up[i].y < 0.95f || top - GroundY < SupportFromM) continue;
+                Vector3 across = new Vector3(right[i].x, 0f, right[i].z).normalized * SupportSideM;
+                Vector3 along = new Vector3(forward[i].x, 0f, forward[i].z).normalized * SupportSideM;
+                Vector3 foot = new Vector3(centre[i].x, GroundY, centre[i].z) - along * 0.5f;
+                Box(vertices, triangles, foot, foot + Vector3.up * (top - GroundY), across, along);
+                count++;
+            }
+            AddMesh("Columns", root, vertices, triangles, material);
+            return count;
+        }
+
+        /// <summary>Quads between each ring and the next, both windings with their own vertices,
+        /// so the shell lights right from inside and out.</summary>
+        static void Extrude(List<Vector3> vertices, List<int> triangles, List<Vector3[]> rings)
+        {
+            for (int r = 0; r + 1 < rings.Count; r++)
+            {
+                Vector3[] a = rings[r], b = rings[r + 1];
+                for (int k = 0; k + 1 < a.Length; k++)
+                {
+                    foreach (bool flip in new[] { false, true })
+                    {
+                        int v = vertices.Count;
+                        vertices.AddRange(new[] { a[k], a[k + 1], b[k + 1], b[k] });
+                        triangles.AddRange(flip ? new[] { v, v + 2, v + 1, v, v + 3, v + 2 } : new[] { v, v + 1, v + 2, v, v + 2, v + 3 });
+                    }
+                }
+            }
+        }
+
+        static void AddMesh(string name, GameObject root, List<Vector3> vertices, List<int> triangles, Material material)
+        {
+            var mesh = new Mesh { name = name, indexFormat = IndexFormat.UInt32 };
+            mesh.SetVertices(vertices);
+            mesh.SetTriangles(triangles, 0);
+            mesh.RecalculateNormals();
+            mesh.RecalculateBounds();
+            var go = new GameObject(name);
+            go.transform.SetParent(root.transform, false);
+            go.AddComponent<MeshFilter>().sharedMesh = mesh;
+            go.AddComponent<MeshRenderer>().sharedMaterial = material;
         }
 
         /// <summary>The thrusters' vapour: URP's particle material, soft and see-through, a
@@ -484,7 +646,8 @@ namespace CarRace.UnityGame.EditorTools
             {
                 minX = Mathf.Min(minX, centre[i].x); maxX = Mathf.Max(maxX, centre[i].x);
                 minZ = Mathf.Min(minZ, centre[i].z); maxZ = Mathf.Max(maxZ, centre[i].z);
-                if (section[i] == TrackData.SectionGap)
+                // A gap high over the ground is deep enough already.
+                if (section[i] == TrackData.SectionGap && centre[i].y - GroundY < PitBelowRoadM)
                     gap.Add((new Vector2(centre[i].x, centre[i].z), Mathf.Max(widthLeft[i], widthRight[i]) + PitBesideM));
             }
             minX -= GroundMarginM; maxX += GroundMarginM; minZ -= GroundMarginM; maxZ += GroundMarginM;

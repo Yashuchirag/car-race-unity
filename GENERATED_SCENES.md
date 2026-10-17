@@ -39,18 +39,21 @@ Unity.exe -batchmode -quit -projectPath D:\Dev\CarRace ^
 Build Settings still list the six scenes by path, so a fresh clone shows them as missing
 until they are rebuilt, and a player build needs all six in place first.
 
-## The proving ground
+## The imaginary circuit and the proving ground
 
-`Proving Ground.unity` (15.7 MB on 2026-10-16), the imaginary circuit's test layout, is left out
-the same way, with its folder and `.meta` files. It is built from `Assets/Tracks/proving.json`
-(the code repo's `Tracks_Data/proving.json`) by **CarRace > Build Proving Ground**, or headless:
+`Imaginary Circuit.unity` (44.9 MB on 2026-10-16) and `Proving Ground.unity` (15.7 MB), the
+authored 3D layouts, are left out the same way, with their folders and `.meta` files. They are
+built from `Assets/Tracks/journey.json` and `proving.json` (the code repo's `Tracks_Data`) by
+**CarRace > Build Imaginary Circuit** and **CarRace > Build Proving Ground**, or headless, both at
+once (or `-layout journey` or `-layout proving` for one):
 
 ```
 Unity.exe -batchmode -quit -projectPath D:\Dev\CarRace ^
-  -executeMethod CarRace.UnityGame.EditorTools.ProvingGroundBuilder.BuildFromCommandLine
+  -executeMethod CarRace.UnityGame.EditorTools.ImaginaryTrackBuilder.BuildFromCommandLine
 ```
 
-**CarRace > Build Proving Ground Player** then builds it alone to `Builds\ProvingGround`.
+**CarRace > Build Imaginary Circuit Player** and **Build Proving Ground Player** then build one
+alone to `Builds\ImaginaryCircuit` or `Builds\ProvingGround`.
 
 ## Take care
 

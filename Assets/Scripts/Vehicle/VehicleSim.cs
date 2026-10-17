@@ -549,8 +549,15 @@ namespace CarRace.Vehicle
             HeightAboveSurface = float.PositiveInfinity;
             if (Config.CeilingM > 0f)
             {
-                var below = ground.Probe(body.Position, -Vector3.UnitY, Config.CeilingM + CeilingProbeMarginM, 0.05f);
-                if (below.Hit) HeightAboveSurface = below.Distance - Config.CgHeight;
+                if (ground is IRoadBelow road && road.HeightOverGap(body.Position, out float over))
+                {
+                    HeightAboveSurface = over - Config.CgHeight;
+                }
+                else
+                {
+                    var below = ground.Probe(body.Position, -Vector3.UnitY, Config.CeilingM + CeilingProbeMarginM, 0.05f);
+                    if (below.Hit) HeightAboveSurface = below.Distance - Config.CgHeight;
+                }
             }
 
             float lift = Clamp(input.Lift, 0f, 1f) * Config.ThrustLiftN;

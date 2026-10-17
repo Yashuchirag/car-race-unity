@@ -11,7 +11,7 @@ namespace CarRace.UnityGame
     /// faceted, and in the harness facets that size set the car chattering, so where the ribbon
     /// answers the mesh is not asked.
     /// </summary>
-    public sealed class RoadGround : IGround
+    public sealed class RoadGround : IGround, IRoadBelow
     {
         readonly TrackData _track;
         readonly RibbonGround _ribbon;
@@ -38,5 +38,8 @@ namespace CarRace.UnityGame
             GroundHit hit = _ribbon.Probe(origin, direction, maxDistance, radius);
             return hit.Hit ? hit : _scene.Probe(origin, direction, maxDistance, radius);
         }
+
+        /// <summary>Over a gap, the flight ceiling from the road's line across, as in the harness.</summary>
+        public bool HeightOverGap(Vec3 position, out float height) => _ribbon.HeightOverGap(position, out height);
     }
 }

@@ -58,8 +58,15 @@ namespace CarRace.UnityGame
         TrackLimitsMonitor _limits;
         int _offencesAtLapStart;
         bool _lastLapInvalid;
-        bool LapInvalid => _limits != null && _limits.Offences != _offencesAtLapStart;
-        int Offences => _limits != null ? _limits.Offences : 0;
+        bool LapInvalid => Offences != _offencesAtLapStart;
+        int Offences => (_limits != null ? _limits.Offences : 0) + _corridorOffences;
+
+        // An authored 3D layout's corridor (PLAN_IMAGINARY_CIRCUIT.md): more than CorridorM from the
+        // road's centre line seen from above, as flying across a bend takes a car, is an offence and
+        // the lap does not count. Climbing to the flight ceiling over the road is not.
+        const float CorridorM = 20f;
+        int _corridorOffences;
+        bool _outsideCorridor;
         bool OffTrack => _limits != null && _limits.Judge.Off;
         (float lap, float[] splits, float[] trace, int offencesAtStart)? _held;
 
@@ -67,8 +74,8 @@ namespace CarRace.UnityGame
 
         string BestKey => $"CarRace.BestLap.{track.trackName}";
 
-        /// <summary>Whether a quicker lap is kept as the best between sessions. Off while the
-        /// proving ground's autopilot drives, whose laps are not the player's.</summary>
+        /// <summary>Whether a quicker lap is kept as the best between sessions. Off while an
+        /// imaginary track's autopilot drives, whose laps are not the player's.</summary>
         public bool RecordsBest { get; set; } = true;
 
         void Start()
@@ -100,6 +107,14 @@ namespace CarRace.UnityGame
             }
             _lastPosition = position;
             _index = track.Nearest(position, _index);
+            if (track.Is3D)
+            {
+                Vector3 across = position - track.centre[_index];
+                across.y = 0f;
+                bool outside = across.sqrMagnitude > CorridorM * CorridorM;
+                if (outside && !_outsideCorridor) _corridorOffences++;
+                _outsideCorridor = outside;
+            }
 
             // A lap that ended off the track, decided once the excursion has been judged; an
             // offence then is that lap's, so the lap now being driven starts clean of it.
