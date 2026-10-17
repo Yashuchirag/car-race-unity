@@ -52,7 +52,7 @@ namespace CarRace.UnityGame.EditorTools
 
         const string AetherPath = "Assets/Cars/Aether.asset";
         const string RoadMaterialPath = "Assets/Materials/Road.mat";
-        const string ConcreteMaterialPath = "Assets/Materials/ProvingConcrete.mat";
+        internal const string ConcreteMaterialPath = "Assets/Materials/ProvingConcrete.mat";
         const string LineMaterialPath = "Assets/Materials/RoadLine.mat";
         const string TubeMaterialPath = "Assets/Materials/ProvingTube.mat";
         const string GroundMaterialPath = "Assets/Materials/Grass.mat";

@@ -55,6 +55,7 @@ namespace CarRace.UnityGame.EditorTools
             if (v.SettingIndex("Spaceport") >= 0) Spaceport(root, v, v.SettingIndex("Spaceport"));
             if (v.SettingIndex("Glass City") >= 0) GlassCity(root, v, v.SettingIndex("Glass City"), growth);
             if (v.SettingIndex("Neon Tube") >= 0) NeonTube(root, v, v.SettingIndex("Neon Tube"), dark);
+            if (v.SettingIndex("Underwater Tube") >= 0) UnderwaterTube(root, v, v.SettingIndex("Underwater Tube"));
             growth.Commit();
             SetUpUnderground(root, v, terrain, dark);
         }
@@ -133,14 +134,15 @@ namespace CarRace.UnityGame.EditorTools
         // ------------------------------------------------------------------ ground
 
         /// <summary>Height of the land before the road is laid on it: flat, but for the Spaceport's
-        /// bay and the Neon Tube's ridge.</summary>
+        /// bay, the Neon Tube's ridge and the Underwater Tube's lake in its ring of hills.</summary>
         static float Land(float x, float z)
         {
+            if (InLake(x, z)) return LakeBed(x, z);
             float bay = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(BayWestM - 200f, BayWestM, x));
             float seaward = ShoreLine(x) - z;
             float sea = Mathf.Lerp(0.3f, SeabedY, Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-20f, 140f, seaward)));
             return Mathf.Lerp(0f, Mathf.Min(0f, sea), bay * Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-60f, 0f, seaward)))
-                   + Ridge(x, z);
+                   + Mathf.Max(Ridge(x, z), LakeHills(x, z));
         }
 
         static float ShoreLine(float x) => ShoreZ + 30f * Mathf.Sin(x / 240f);
@@ -180,7 +182,7 @@ namespace CarRace.UnityGame.EditorTools
                 float z = origin.z + size.z * j / (TerrainResolution - 1);
                 float h = Land(x, z);
                 var (cx, cz) = Cell(x, z);
-                float bestWeight = 0f, roadHeight = 0f, floor = float.MaxValue, tunnelFloor = float.MaxValue;
+                float bestWeight = 0f, nearest = float.MaxValue, roadHeight = 0f, floor = float.MaxValue, tunnelFloor = float.MaxValue;
                 for (int dz = -1; dz <= 1; dz++)
                 for (int dx = -1; dx <= 1; dx++)
                 {
@@ -206,9 +208,12 @@ namespace CarRace.UnityGame.EditorTools
                         }
                         float half = Mathf.Max(v.WidthLeft[k], v.WidthRight[k]) + FlatBeyondM;
                         float weight = 1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(half, half + BlendM, d));
-                        if (weight > bestWeight)
+                        // The nearest of the samples it lies flat under: on a climb, a sample 10 m along
+                        // is a metre higher, and the land stood through the road.
+                        if (weight > bestWeight || weight == bestWeight && weight > 0f && d < nearest)
                         {
                             bestWeight = weight;
+                            nearest = d;
                             roadHeight = v.Centre[k].y - UnderRoadM;
                         }
                     }
@@ -224,6 +229,8 @@ namespace CarRace.UnityGame.EditorTools
 
             var data = new TerrainData { heightmapResolution = TerrainResolution, size = size };
             data.SetHeights(0, 0, heights);
+            data.enableHolesTextureCompression = false;     // a hole is a whole cell, edges and all
+            data.SetHoles(0, 0, Holes(v, origin, size, heights, out bool[] opening));
             data.terrainLayers = Array.ConvertAll(GroundLayers, GroundBuilder.EnsureLayer);
             AssetDatabase.DeleteAsset(dataPath);
             System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dataPath));
@@ -244,8 +251,157 @@ namespace CarRace.UnityGame.EditorTools
             terrain.drawInstanced = true;
             terrain.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
 
+            Portals(root, v, origin, size, heights, opening);
             Sea(root, origin, size);
             return terrain;
+        }
+
+        // ------------------------------------------------------------------ portals
+
+        const int PortalReachSamples = 3;       // a tunnel's inside goes on this far past its ends
+        const int PortalBeyondSamples = 2;      // a portal runs this far past its holes, along the road
+        const int PortalSubCells = 6;
+        const float PortalBesideM = 3.5f, PortalOverTubeM = 3f;
+
+        /// <summary>
+        /// Holes in the terrain wherever its surface runs through a tunnel's inside, the hillside at
+        /// the mouth of a buried tunnel. A heightfield can only go from the cutting's floor up over
+        /// the roof in one step, and that step stands across the opening; at the lake's cliffs it
+        /// stands across the tube's end. The inside is the tunnel's walls, floor and roof, tested
+        /// PortalReachSamples past its ends, where a tube's road runs on into it. Each cell is
+        /// tested in PortalSubCells by PortalSubCells parts, as the step can be steeper than the
+        /// tunnel is tall. Returns the holes as SetHoles takes them, true for land, and the samples
+        /// whose inside a hole was cut through.
+        /// </summary>
+        static bool[,] Holes(View v, Vector3 origin, Vector3 size, float[,] heights, out bool[] opening)
+        {
+            int cells = TerrainResolution - 1;
+            float dx = size.x / cells, dz = size.z / cells;
+            float Height(int i, int j) => origin.y + heights[j, i] * size.y;
+            var solid = new bool[cells, cells];
+            for (int j = 0; j < cells; j++) for (int i = 0; i < cells; i++) solid[j, i] = true;
+            opening = new bool[v.N];
+            float slab = Vector3.Distance(v.Centre[0], v.Centre[1]) * 0.5f + 0.05f;
+            for (int k = 0; k < v.N; k++)
+            {
+                int t = NearestTunnel(v, k);
+                if (t < 0 || v.Air(k)) continue;
+                Vector3 c = v.Centre[k], across = Level(v.Right[k]), along = Level(v.Forward[k]);
+                float half = Mathf.Max(v.WidthLeft[t], v.WidthRight[t]) + ImaginaryTrackBuilder.TunnelWallGapM;
+                float floor = c.y + 0.1f, roof = c.y + ImaginaryTrackBuilder.TunnelHeightM - 0.1f;
+                float reach = half + slab + 4f;
+                int i0 = Mathf.Max(Mathf.FloorToInt((c.x - reach - origin.x) / dx), 0), i1 = Mathf.Min(Mathf.CeilToInt((c.x + reach - origin.x) / dx), cells - 1);
+                int j0 = Mathf.Max(Mathf.FloorToInt((c.z - reach - origin.z) / dz), 0), j1 = Mathf.Min(Mathf.CeilToInt((c.z + reach - origin.z) / dz), cells - 1);
+                for (int j = j0; j <= j1; j++)
+                for (int i = i0; i <= i1; i++)
+                {
+                    float h00 = Height(i, j), h10 = Height(i + 1, j), h01 = Height(i, j + 1), h11 = Height(i + 1, j + 1);
+                    if (Mathf.Max(Mathf.Max(h00, h10), Mathf.Max(h01, h11)) <= floor || Mathf.Min(Mathf.Min(h00, h10), Mathf.Min(h01, h11)) >= roof) continue;
+                    float At(float fx, float fz) => Mathf.Lerp(Mathf.Lerp(h00, h10, fx), Mathf.Lerp(h01, h11, fx), fz);
+                    bool crosses = false;
+                    for (int b = 0; b < PortalSubCells && !crosses; b++)
+                    for (int a = 0; a < PortalSubCells && !crosses; a++)
+                    {
+                        float px = origin.x + (i + (a + 0.5f) / PortalSubCells) * dx - c.x;
+                        float pz = origin.z + (j + (b + 0.5f) / PortalSubCells) * dz - c.z;
+                        if (Mathf.Abs(px * across.x + pz * across.z) >= half || Mathf.Abs(px * along.x + pz * along.z) >= slab) continue;
+                        float fx0 = a / (float)PortalSubCells, fx1 = (a + 1f) / PortalSubCells, fz0 = b / (float)PortalSubCells, fz1 = (b + 1f) / PortalSubCells;
+                        float s00 = At(fx0, fz0), s10 = At(fx1, fz0), s01 = At(fx0, fz1), s11 = At(fx1, fz1);
+                        crosses = Mathf.Max(Mathf.Max(s00, s10), Mathf.Max(s01, s11)) > floor && Mathf.Min(Mathf.Min(s00, s10), Mathf.Min(s01, s11)) < roof;
+                    }
+                    if (!crosses) continue;
+                    solid[j, i] = false;
+                    opening[k] = true;
+                }
+            }
+            return solid;
+        }
+
+        /// <summary>The tunnel sample whose inside sample k's is: its own, or the nearest tunnel's
+        /// within PortalReachSamples; -1 if none.</summary>
+        static int NearestTunnel(View v, int k)
+        {
+            for (int d = 0; d <= PortalReachSamples; d++)
+            {
+                if (k - d >= 0 && v.Section[k - d] == TrackData.SectionTunnel) return k - d;
+                if (k + d < v.N && v.Section[k + d] == TrackData.SectionTunnel) return k + d;
+            }
+            return -1;
+        }
+
+        static Vector3 Level(Vector3 a) => new Vector3(a.x, 0f, a.z).normalized;
+
+        /// <summary>
+        /// A concrete portal over each run of holes: a block round the tunnel from PortalBeyondSamples
+        /// before the run to as many after it, PortalBesideM wider than the tunnel each side, or past
+        /// the tube's bore where a tube meets it, and from under the lowest land it covers to over
+        /// the highest, open where the tunnel runs through. It hides the hole's edges and, at the
+        /// lake, closes the tube's end round the tunnel.
+        /// </summary>
+        static void Portals(GameObject root, View v, Vector3 origin, Vector3 size, float[,] heights, bool[] opening)
+        {
+            int cells = TerrainResolution - 1;
+            float dx = size.x / cells, dz = size.z / cells;
+            var vertices = new List<Vector3>();
+            var triangles = new List<int>();
+            var runs = new List<string>();
+            for (int k = 0; k < v.N; k++)
+            {
+                if (!opening[k]) continue;
+                int last = k;
+                for (int next = k + 1; next < v.N && next <= last + PortalReachSamples + 1; next++) if (opening[next]) last = next;
+                int from = Mathf.Max(k - PortalBeyondSamples, 0), to = Mathf.Min(last + PortalBeyondSamples, v.N - 1);
+                int t = NearestTunnel(v, (k + last) / 2);
+                if (t < 0) t = NearestTunnel(v, k);
+                float half = Mathf.Max(v.WidthLeft[t], v.WidthRight[t]) + ImaginaryTrackBuilder.TunnelWallGapM;
+                float width = half + PortalBesideM;
+                for (int i = Mathf.Max(from - 3, 0); i <= Mathf.Min(to + 3, v.N - 1); i++)
+                    if (v.Section[i] == TrackData.SectionTube) width = Mathf.Max(width, v.TubeRadius[i] + BoreBeyondM + PortalOverTubeM);
+
+                // The land the block stands in, from its lowest to its highest over its footprint.
+                int middle = (from + to) / 2;
+                Vector3 c = v.Centre[middle], across = Level(v.Right[middle]), along = Level(v.Forward[middle]);
+                float start = Vector3.Dot(v.Centre[from] - c, along) - 1f, end = Vector3.Dot(v.Centre[to] - c, along) + 1f;
+                float reach = width + Mathf.Max(-start, end);
+                float bottom = float.MaxValue, top = float.MinValue;
+                for (int j = Mathf.Max(Mathf.FloorToInt((c.z - reach - origin.z) / dz), 0); j <= Mathf.Min(Mathf.CeilToInt((c.z + reach - origin.z) / dz), cells); j++)
+                for (int i = Mathf.Max(Mathf.FloorToInt((c.x - reach - origin.x) / dx), 0); i <= Mathf.Min(Mathf.CeilToInt((c.x + reach - origin.x) / dx), cells); i++)
+                {
+                    float px = origin.x + i * dx - c.x, pz = origin.z + j * dz - c.z;
+                    float u = px * across.x + pz * across.z, w = px * along.x + pz * along.z;
+                    if (Mathf.Abs(u) > width || w < start || w > end) continue;
+                    float h = origin.y + heights[j, i] * size.y;
+                    bottom = Mathf.Min(bottom, h);
+                    top = Mathf.Max(top, h);
+                }
+                Portal(vertices, triangles, v, from, to, half, width, bottom - 0.5f, top + 0.3f);
+                runs.Add($"{from}-{to} ({top - bottom:0} m of land)");
+                k = last;
+            }
+            if (runs.Count == 0) return;
+            var material = AssetDatabase.LoadAssetAtPath<Material>(ImaginaryTrackBuilder.ConcreteMaterialPath);
+            ImaginaryTrackBuilder.AddMesh("Portals", root, vertices, triangles, material);
+            Debug.Log($"Portals: {runs.Count}, over the holes in the land at samples {string.Join(", ", runs)}.");
+        }
+
+        /// <summary>A block from sample first to last, width each side of the road and from bottom
+        /// to top, open through the middle as the tunnel is, a little wider than its walls so they
+        /// stand in front of it, and from under the road slab to over the roof.</summary>
+        static void Portal(List<Vector3> vertices, List<int> triangles, View v, int first, int last,
+                           float half, float width, float bottom, float top)
+        {
+            Vector3[] Outline(int k, float w, float low, float high)
+            {
+                Vector3 c = v.Centre[k], r = Level(v.Right[k]);
+                Vector3 P(float u, float y) => new Vector3(c.x + r.x * u, y, c.z + r.z * u);
+                return new[] { P(-w, low), P(-w, high), P(w, high), P(w, low), P(-w, low) };
+            }
+            Vector3[] Inner(int k) => Outline(k, half + 0.03f, v.Centre[k].y - 0.45f, v.Centre[k].y + ImaginaryTrackBuilder.TunnelHeightM + 0.03f);
+            Vector3[] Outer(int k) => Outline(k, width, bottom, top);
+            ImaginaryTrackBuilder.Extrude(vertices, triangles, new List<Vector3[]> { Outer(first), Outer(last) });
+            ImaginaryTrackBuilder.Extrude(vertices, triangles, new List<Vector3[]> { Inner(first), Inner(last) });
+            ImaginaryTrackBuilder.Extrude(vertices, triangles, new List<Vector3[]> { Inner(first), Outer(first) });
+            ImaginaryTrackBuilder.Extrude(vertices, triangles, new List<Vector3[]> { Inner(last), Outer(last) });
         }
 
         static bool OnGround(View v, int i)
@@ -262,8 +418,8 @@ namespace CarRace.UnityGame.EditorTools
         /// <summary>
         /// Each setting's own ground round its stretch of the lap (GroundOf: the Spaceport's sand,
         /// Glass City's concrete with lawns in it, grass elsewhere), fading to grass as GroundReach
-        /// has it, sand where the land meets the bay, grass over the Neon Tube's ridge and rock
-        /// where grass would be steep. Which setting's road is nearest is worked out on a coarse
+        /// has it, sand where the land meets the bay and under the lake, grass over the Neon Tube's
+        /// ridge and rock where grass would be steep. Which setting's road is nearest is worked out on a coarse
         /// grid and blended up.
         /// </summary>
         static void Paint(TerrainData data, Vector3 origin, View v)
@@ -301,7 +457,9 @@ namespace CarRace.UnityGame.EditorTools
                 float fu = u - i0, fw = w - j0;
                 float x = origin.x + size.x * (i + 0.5f) / res, z = origin.z + size.z * (j + 0.5f) / res;
                 float land = Land(x, z);
-                float beach = land < 0.25f && x > BayWestM - 200f && ShoreLine(x) - z > -60f ? 1f : 0f;
+                // Sand where the land meets the bay, and on the lake's bed up to its shore.
+                float beach = land < 0.25f && x > BayWestM - 200f && ShoreLine(x) - z > -60f
+                              || InLake(x, z) && land < LakeLevelY ? 1f : 0f;
                 for (int l = 0; l < layers; l++)
                 {
                     float value = Mathf.Lerp(Mathf.Lerp(coarse[j0, i0, l], coarse[j0, i0 + 1, l], fu),
@@ -619,9 +777,16 @@ namespace CarRace.UnityGame.EditorTools
                 }
             }
 
-            int rings = TubeGlass(parent, v, setting);
-            // The concept looks down the tube from above, towers either side.
+            int rings = TubeGlass(parent, v, setting, EnsureGlow(EdgeGlowPath, new Color(0.2f, 0.85f, 1f), 3f), 7);
+            // The concept looks down the tube from above, towers either side. And the way into the
+            // ridge, to see its portal.
             AddView(root, "glass-city", new Vector3(800f, 30f, 300f), new Vector3(768f, 0f, 520f));
+            int mouth = -1;
+            for (int i = v.N - 1; i >= 0 && mouth < 0; i--)
+                if (v.Setting[i] == setting && v.Section[i] == TrackData.SectionTunnel) mouth = i;
+            while (mouth > 0 && v.Section[mouth - 1] == TrackData.SectionTunnel) mouth--;
+            if (mouth >= 20 && mouth + 12 < v.N)
+                AddView(root, "glass-city-tunnel", v.Centre[mouth - 18] + v.Up[mouth - 18] * 2.5f, v.Centre[mouth + 12] + v.Up[mouth + 12] * 3f);
             Debug.Log($"Glass City: {footprints.Count} towers, {trees} trees, {rings} rings of light on its tube.");
         }
 
@@ -739,9 +904,10 @@ namespace CarRace.UnityGame.EditorTools
 
         /// <summary>
         /// Glass over each of the setting's tubes, just inside its lattice, drawn from inside and out,
-        /// and a ring of cyan light every 14 m. Returns the number of rings.
+        /// and a ring of light every ringEvery samples (Glass City's cyan every 14 m). Returns the
+        /// number of rings.
         /// </summary>
-        static int TubeGlass(GameObject parent, View v, int setting)
+        static int TubeGlass(GameObject parent, View v, int setting, Material ringLight, int ringEvery)
         {
             const int Sides = 40;
             var glass = (vertices: new List<Vector3>(), triangles: new List<int>());
@@ -769,7 +935,7 @@ namespace CarRace.UnityGame.EditorTools
                 }
                 ImaginaryTrackBuilder.Extrude(glass.vertices, glass.triangles, ringsOfGlass);
 
-                for (int k = first + 3; k <= last - 3; k += 7)
+                for (int k = first + 3; k <= last - 3; k += ringEvery)
                 {
                     for (int s = 0; s < Sides; s++)
                     {
@@ -783,8 +949,7 @@ namespace CarRace.UnityGame.EditorTools
             }
             GameObject skin = ImaginaryTrackBuilder.AddMesh("Tube Glass", parent, glass.vertices, glass.triangles, EnsureTubeGlass());
             skin.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            GameObject glow = ImaginaryTrackBuilder.AddMesh("Tube Light", parent, light.vertices, light.triangles,
-                                                            EnsureGlow(EdgeGlowPath, new Color(0.2f, 0.85f, 1f), 3f));
+            GameObject glow = ImaginaryTrackBuilder.AddMesh("Tube Light", parent, light.vertices, light.triangles, ringLight);
             glow.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
             return rings;
         }
@@ -978,6 +1143,494 @@ namespace CarRace.UnityGame.EditorTools
             SurfaceTextures.Apply(material, Surface.Rock);
             material.SetTextureScale("_BaseMap", Vector2.one / 6f);
             material.SetColor("_BaseColor", new Color(0.45f, 0.4f, 0.36f));
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        // ------------------------------------------------------------------ Underwater Tube
+
+        // The lake over the Underwater Tube, from a sheer cliff at the tube's east end to one at its
+        // west end, where the tunnels go on into the hills: its water LakeLevelY, 7 m over the
+        // tube's top, held in a ring of hills; its bed LakeBedY, 9 m under the tube, shelving up to
+        // the shore along its sides. About LakeHalfWidthM each side of the tube, its shore wavering,
+        // narrowing to LakeEndShare of that at the cliffs, which bow back LakeEndBow per square
+        // metre from the tube. The road does not move (stage 5): the lake is laid round it.
+        const float LakeZ = 1321f, LakeEastX = -192f, LakeWestX = -932f, LakeHalfWidthM = 230f;
+        const float LakeEndShare = 0.6f, LakeTaperM = 220f, LakeEndBow = 0.002f;
+        const float LakeLevelY = 28f, LakeBedY = -12f, LakeShelfM = 110f, LakeShelfShare = 0.55f, LakeCliffTopY = LakeLevelY + 2f;
+        const float LakeRimY = 46f, LakeRimCrestM = 45f, LakeRimFootM = 260f;
+        const float LakeCellM = 10f;
+        const int WhiteRingEverySamples = 5;            // 10 m, between the lattice's grey rings
+        const int CoralClusters = 150, LooseRocks = 240, ShaftCount = 36;
+        const float ShaftClearM = 16f;                  // a shaft's edge this far from the tube's axis
+        const float CliffWallM = 5f, CliffLidM = 4f, CliffStepM = 3f;     // the cliffs' rock faces
+        const int CliffRows = 14;
+        const string WhiteGlowPath = "Assets/Materials/WhiteGlow.mat", LakeUndersidePath = "Assets/Materials/LakeUnderside.mat";
+        const string ShaftMaterialPath = "Assets/Materials/LightShaft.mat", LakeCliffPath = "Assets/Materials/LakeCliff.mat";
+        static readonly Vector3 ShaftDown = new Vector3(-0.35f, -1f, 0.25f).normalized;   // the low sun's light, bent by the surface
+        static readonly (string name, Color colour, float smoothness)[] SeabedMaterials =
+        {
+            ("Seabed Rock", new Color(0.38f, 0.37f, 0.35f), 0.1f),
+            ("Coral Purple", new Color(0.45f, 0.22f, 0.65f), 0.25f),
+            ("Coral Pink", new Color(0.95f, 0.42f, 0.58f), 0.25f),
+            ("Coral Orange", new Color(0.98f, 0.5f, 0.18f), 0.25f),
+            ("Coral Yellow", new Color(0.95f, 0.82f, 0.32f), 0.25f),
+        };
+        const int SeabedRock = 0, CoralPurple = 1, CoralPink = 2, CoralOrange = 3, CoralYellow = 4;
+
+        /// <summary>The lake's half width at x, its shore wavering 15% either way and narrowing to
+        /// LakeEndShare of it over LakeTaperM to each cliff.</summary>
+        static float LakeHalfWidth(float x)
+        {
+            float fromEnd = Mathf.Clamp(Mathf.Min(x - LakeWestX, LakeEastX - x), 0f, LakeTaperM);
+            float wobble = 0.85f + 0.3f * Mathf.PerlinNoise(x / 170f + 4.4f, 0.5f);
+            return LakeHalfWidthM * wobble * Mathf.Lerp(LakeEndShare, 1f, Mathf.SmoothStep(0f, 1f, fromEnd / LakeTaperM));
+        }
+
+        /// <summary>How far (x, z) is outside the lake past its cliffs, along the tube, and past
+        /// its sides; negative inside.</summary>
+        static float LakeEnds(float x, float z)
+        {
+            float bow = LakeEndBow * (z - LakeZ) * (z - LakeZ);
+            return Mathf.Max(LakeWestX + bow - x, x - (LakeEastX - bow));
+        }
+        static float LakeSides(float x, float z) => Mathf.Abs(z - LakeZ) - LakeHalfWidth(x);
+        static bool InLake(float x, float z) => LakeEnds(x, z) < 0f && LakeSides(x, z) < 0f;
+
+        /// <summary>The lake's bed: rippled, LakeBedY down, shelving up along its sides to the
+        /// cliffs' top at the shore's edge, a little over the water; sheer at its ends.</summary>
+        static float LakeBed(float x, float z)
+        {
+            float shelfM = Mathf.Min(LakeShelfM, LakeShelfShare * LakeHalfWidth(x));
+            float shelf = Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(-shelfM, 0f, LakeSides(x, z)));
+            float ripples = 2f * (Mathf.PerlinNoise(x / 40f + 3.1f, z / 40f + 8.7f) - 0.5f);
+            return Mathf.Lerp(LakeBedY + ripples, LakeCliffTopY, shelf);
+        }
+
+        /// <summary>The ring of hills round the lake: from its edge, at the cliffs' top, up to a
+        /// lumpy crest LakeRimCrestM out, then down to the plain over LakeRimFootM, rounded at the
+        /// corners. Never under the water at the edge, so the lake holds.</summary>
+        static float LakeHills(float x, float z)
+        {
+            float outX = Mathf.Max(LakeEnds(x, z), 0f), outZ = Mathf.Max(LakeSides(x, z), 0f);
+            float d = Mathf.Sqrt(outX * outX + outZ * outZ);
+            if (d >= LakeRimCrestM + LakeRimFootM) return 0f;
+            float crest = LakeRimY * (0.8f + 0.4f * Mathf.PerlinNoise(x / 140f + 5.3f, z / 140f + 1.7f));
+            if (d < LakeRimCrestM) return Mathf.Lerp(LakeCliffTopY, crest, Mathf.SmoothStep(0f, 1f, d / LakeRimCrestM));
+            return crest * (1f - Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(LakeRimCrestM, LakeRimCrestM + LakeRimFootM, d)));
+        }
+
+        /// <summary>
+        /// The Underwater Tube, after its concept: the tube in glass under a lake, a white ring of
+        /// light round it every 10 m between the lattice's grey ones, a sandy bed 9 m under it with
+        /// rocks and coral, and light coming down through the water in shafts. While the camera is
+        /// in the water the fog closes in and the light turns blue green (Underwater). The tube runs
+        /// from a cliff at one end of the lake to one at the other, where the tunnels go on into
+        /// the hills through concrete portals (Portals).
+        /// </summary>
+        static void UnderwaterTube(GameObject root, View v, int setting)
+        {
+            int first = -1, last = -1;
+            for (int i = 0; i < v.N; i++)
+                if (v.Setting[i] == setting && v.Section[i] == TrackData.SectionTube) { if (first < 0) first = i; last = i; }
+            if (first < 0) return;
+            if (Mathf.Abs(v.Centre[first].x - LakeEastX) > 2f || Mathf.Abs(v.Centre[last].x - LakeWestX) > 2f
+                || Mathf.Abs(v.Centre[first].z - LakeZ) > 1f || Mathf.Abs(v.Centre[last].z - LakeZ) > 1f)
+                throw new InvalidOperationException($"The Underwater Tube runs from {v.Centre[first]} to {v.Centre[last]}, but its lake is laid "
+                                                    + $"from x {LakeEastX} to {LakeWestX} along z {LakeZ}: shape the lake to the layout again.");
+            var parent = new GameObject("Underwater Tube");
+            parent.transform.SetParent(root.transform, false);
+
+            int rings = TubeGlass(parent, v, setting, EnsureGlow(WhiteGlowPath, new Color(1f, 0.98f, 0.94f), 2.5f), WhiteRingEverySamples);
+            int cells = Lake(parent);
+            float cliffs = CliffWalls(parent, v.TubeRadius[first] + BoreBeyondM + PortalOverTubeM);
+            var rng = new System.Random(11);
+            int pieces = Seabed(parent, rng);
+            int shafts = Shafts(parent, rng);
+
+            var underwater = new SerializedObject(root.AddComponent<Underwater>());
+            var water = new Bounds();
+            water.SetMinMax(new Vector3(LakeWestX, LakeBedY - 5f, LakeZ - LakeHalfWidthM * 1.15f), new Vector3(LakeEastX, LakeLevelY, LakeZ + LakeHalfWidthM * 1.15f));
+            underwater.FindProperty("water").boundsValue = water;
+            underwater.ApplyModifiedPropertiesWithoutUndo();
+
+            // The concept looks along the tube from the water beside it and below; then from inside,
+            // where the road is on the ceiling; the west portal from inside the tube and from the
+            // water; and the lake from its rim.
+            Vector3 Axis(int k) => v.Centre[k] + v.Up[k] * v.TubePivot[k];
+            int along = first + (last - first) / 4, lowest = first;
+            for (int k = first; k <= last; k++) if (v.Up[k].y < v.Up[lowest].y) lowest = k;
+            AddView(root, "underwater-tube", new Vector3(Axis(along).x, Axis(along).y - 12f, LakeZ - 27f), Axis(along + 55) + Vector3.up * 5f);
+            AddView(root, "underwater-tube-inside", Axis(lowest) - Vector3.up * 5f, Axis(Mathf.Min(lowest + 40, last)) - Vector3.up * 2f);
+            AddView(root, "underwater-portal", v.Centre[last - 25] + v.Up[last - 25] * 3f, v.Centre[last] + v.Up[last] * 3.5f);
+            AddView(root, "underwater-portal-outside", new Vector3(LakeWestX + 50f, 6f, LakeZ - 34f), new Vector3(LakeWestX, 9f, LakeZ));
+            AddView(root, "lake", new Vector3(LakeEastX + 60f, 70f, LakeZ - LakeHalfWidthM - 60f),
+                    new Vector3((LakeEastX + LakeWestX) * 0.5f, LakeLevelY, LakeZ));
+            Debug.Log($"Underwater Tube: a lake {LakeEastX - LakeWestX:0} m long in {cells} cells, {cliffs:0} m of cliff faced in rock, "
+                    + $"{rings} rings of light, {pieces} rocks and corals, {shafts} shafts of light.");
+        }
+
+        /// <summary>The lake's water over every cell the land is under, out a little into the cliffs
+        /// so it meets them: seen from above as the bay's sea is, from below as the bright underside
+        /// the light comes through. Returns the number of cells.</summary>
+        static int Lake(GameObject parent)
+        {
+            float x0 = LakeWestX - 4f, x1 = LakeEastX + 4f, z0 = LakeZ - LakeHalfWidthM - 4f, z1 = LakeZ + LakeHalfWidthM + 4f;
+            int nx = Mathf.CeilToInt((x1 - x0) / LakeCellM), nz = Mathf.CeilToInt((z1 - z0) / LakeCellM);
+            var top = (vertices: new List<Vector3>(), triangles: new List<int>());
+            var under = (vertices: new List<Vector3>(), triangles: new List<int>());
+            for (int j = 0; j < nz; j++)
+            for (int i = 0; i < nx; i++)
+            {
+                float ax = x0 + (x1 - x0) * i / nx, bx = x0 + (x1 - x0) * (i + 1) / nx;
+                float az = z0 + (z1 - z0) * j / nz, bz = z0 + (z1 - z0) * (j + 1) / nz;
+                if (Mathf.Min(Mathf.Min(Land(ax, az), Land(bx, az)), Mathf.Min(Land(ax, bz), Land(bx, bz))) >= LakeLevelY) continue;
+                var quad = new[] { new Vector3(ax, LakeLevelY, az), new Vector3(ax, LakeLevelY, bz), new Vector3(bx, LakeLevelY, bz), new Vector3(bx, LakeLevelY, az) };
+                int b = top.vertices.Count;
+                top.vertices.AddRange(quad);
+                top.triangles.AddRange(new[] { b, b + 1, b + 2, b, b + 2, b + 3 });
+                b = under.vertices.Count;
+                under.vertices.AddRange(quad);
+                under.triangles.AddRange(new[] { b, b + 2, b + 1, b, b + 3, b + 2 });
+            }
+            var sea = AssetDatabase.LoadAssetAtPath<Material>(GroundBuilder.SeaMaterialPath);
+            foreach (var (name, part, material) in new[] { ("Lake", top, sea), ("Lake Underside", under, EnsureLakeUnderside()) })
+            {
+                GameObject go = ImaginaryTrackBuilder.AddMesh(name, parent, part.vertices, part.triangles, material);
+                go.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            }
+            return top.triangles.Count / 6;
+        }
+
+        /// <summary>The water's surface from below: bright, the sky's light through it, unlit so the
+        /// fog alone dims it with distance.</summary>
+        static Material EnsureLakeUnderside()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(LakeUndersidePath);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+                AssetDatabase.CreateAsset(material, LakeUndersidePath);
+            }
+            material.SetColor("_BaseColor", new Color(0.5f, 0.76f, 0.79f));
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        /// <summary>
+        /// A face of rock over each of the lake's end cliffs, where the land's own face is one
+        /// stretched step of the heightfield: CliffWallM out into the water from it, from under the
+        /// bed to the cliffs' top, its stone bulging in and out, and a lid back over the step. From
+        /// the tube's portal, which covers the step there, out along the cliff until the shelf has
+        /// come up to its top. Returns how many metres of cliff it faces.
+        /// </summary>
+        static float CliffWalls(GameObject parent, float portalHalfWidth)
+        {
+            var part = (vertices: new List<Vector3>(), uvs: new List<Vector2>(), triangles: new List<int>());
+            float top = LakeCliffTopY + 0.5f, faced = 0f;
+            const int Stride = CliffRows + 2;
+            foreach (int end in new[] { -1, 1 })            // the west cliff, the east
+            foreach (int side in new[] { -1, 1 })
+            {
+                float Line(float z) => end > 0 ? LakeEastX - LakeEndBow * (z - LakeZ) * (z - LakeZ) : LakeWestX + LakeEndBow * (z - LakeZ) * (z - LakeZ);
+                int start = part.vertices.Count, columns = 0;
+                for (float reach = portalHalfWidth; reach < LakeHalfWidthM * 1.2f; reach += CliffStepM, columns++)
+                {
+                    float z = LakeZ + side * reach, x = Line(z) - end * CliffWallM;
+                    float foot = LakeBed(x, z) - 1.5f;
+                    if (foot > LakeCliffTopY - 2.5f || LakeSides(x, z) > 0f) break;
+                    for (int r = 0; r <= CliffRows; r++)
+                    {
+                        float y = Mathf.Lerp(foot, top, r / (float)CliffRows);
+                        float bulge = r == CliffRows ? 0f : 1.5f * (2f * Mathf.PerlinNoise(z / 7f + 2.3f, y / 7f + end * 5.1f) - 1f);
+                        part.vertices.Add(new Vector3(x - end * bulge, y, z));
+                        part.uvs.Add(new Vector2(z, y));
+                    }
+                    part.vertices.Add(new Vector3(Line(z) + end * CliffLidM, top, z));     // the lid's back edge
+                    part.uvs.Add(new Vector2(z, top + CliffWallM + CliffLidM));
+                }
+                // Facing the water, which is towards -end in x; the columns run towards side in z.
+                bool facing = side == -end;
+                for (int c = 0; c + 1 < columns; c++)
+                    for (int r = 0; r <= CliffRows; r++)
+                    {
+                        int a = start + c * Stride + r, up = a + 1, next = a + Stride, nextUp = next + 1;
+                        part.triangles.AddRange(facing ? new[] { a, up, nextUp, a, nextUp, next } : new[] { a, nextUp, up, a, next, nextUp });
+                    }
+                faced += Mathf.Max(columns - 1, 0) * CliffStepM;
+            }
+            AddTextured("Lake Cliffs", parent, part, EnsureLakeCliff());
+            return faced;
+        }
+
+        /// <summary>Pale rock, its texture in metres, as the cliffs' faces are.</summary>
+        static Material EnsureLakeCliff()
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(LakeCliffPath);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                AssetDatabase.CreateAsset(material, LakeCliffPath);
+            }
+            SurfaceTextures.Apply(material, Surface.Rock);
+            material.SetTextureScale("_BaseMap", Vector2.one / 8f);
+            material.SetColor("_BaseColor", new Color(0.8f, 0.76f, 0.7f));
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        /// <summary>Rocks and coral on the lake's bed, in clumps, thickest near the tube where they
+        /// can be seen from it: rocks grey, brain coral yellow and orange, branching coral pink and
+        /// purple, fans purple and orange, low in polygons as the concept's are; and loose rocks.
+        /// Returns how many.</summary>
+        static int Seabed(GameObject parent, System.Random rng)
+        {
+            float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
+            var vertices = new List<Vector3>[SeabedMaterials.Length];
+            var triangles = new List<int>[SeabedMaterials.Length];
+            for (int m = 0; m < vertices.Length; m++) { vertices[m] = new List<Vector3>(); triangles[m] = new List<int>(); }
+            // Only on the bed, under the water: not in the cliffs or out of the shallows.
+            bool Wet(float x, float z) => InLake(x, z) && Land(x, z) < LakeLevelY - 3f;
+            void Rock(float x, float z, float scale)
+            {
+                var size = new Vector3(R(0.6f, 1.8f), R(0.35f, 0.9f), R(0.6f, 1.8f)) * scale;
+                Lump(vertices[SeabedRock], triangles[SeabedRock], new Vector3(x, Land(x, z) - size.y * 0.3f, z), size, 0.35f, R(0f, 100f));
+            }
+            int count = 0;
+            for (int c = 0; c < CoralClusters; c++)
+            {
+                float cx = R(LakeWestX + 15f, LakeEastX - 15f);
+                float cz = LakeZ + (rng.NextDouble() < 0.5 ? -1f : 1f) * 100f * Mathf.Pow((float)rng.NextDouble(), 1.6f);
+                for (int n = rng.Next(4, 13); n > 0; n--)
+                {
+                    float x = cx + R(-7f, 7f), z = cz + R(-7f, 7f), y = Land(x, z);
+                    if (!Wet(x, z)) continue;
+                    count++;
+                    int m;
+                    switch (rng.Next(4))
+                    {
+                        case 0:     // brain coral
+                            m = rng.NextDouble() < 0.5 ? CoralYellow : CoralOrange;
+                            float s = R(0.5f, 1.3f);
+                            Lump(vertices[m], triangles[m], new Vector3(x, y - s * 0.15f, z), new Vector3(s, s * 0.7f, s), 0.25f, R(0f, 100f));
+                            break;
+                        case 1:     // branching coral
+                            m = rng.NextDouble() < 0.5 ? CoralPink : CoralPurple;
+                            Branches(vertices[m], triangles[m], new Vector3(x, y - 0.1f, z), R(0.9f, 2.6f), rng);
+                            break;
+                        case 2:     // a fan
+                            m = rng.NextDouble() < 0.6 ? CoralPurple : CoralOrange;
+                            Fan(vertices[m], triangles[m], new Vector3(x, y - 0.1f, z), R(0.7f, 1.6f), R(0f, Mathf.PI), rng);
+                            break;
+                        default:
+                            Rock(x, z, R(0.6f, 1.4f));
+                            break;
+                    }
+                }
+            }
+            for (int r = 0; r < LooseRocks; r++)
+            {
+                float x = R(LakeWestX + 8f, LakeEastX - 8f), z = LakeZ + R(-120f, 120f);
+                if (!Wet(x, z)) continue;
+                Rock(x, z, R(1f, 2.4f));
+                count++;
+            }
+            for (int m = 0; m < vertices.Length; m++)
+            {
+                var (name, colour, smoothness) = SeabedMaterials[m];
+                GameObject go = ImaginaryTrackBuilder.AddMesh(name, parent, vertices[m], triangles[m], EnsureFlat($"Assets/Materials/{name}.mat", colour, smoothness));
+                go.GetComponent<MeshRenderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                GameObjectUtility.SetStaticEditorFlags(go, StaticEditorFlags.BatchingStatic);
+            }
+            return count;
+        }
+
+        static Vector3[] _ball;     // a unit icosphere, once divided: its 80 faces' corners, three by three
+
+        static Vector3[] Ball()
+        {
+            if (_ball != null) return _ball;
+            float t = (1f + Mathf.Sqrt(5f)) * 0.5f;
+            Vector3[] p =
+            {
+                new Vector3(-1f, t, 0f), new Vector3(1f, t, 0f), new Vector3(-1f, -t, 0f), new Vector3(1f, -t, 0f),
+                new Vector3(0f, -1f, t), new Vector3(0f, 1f, t), new Vector3(0f, -1f, -t), new Vector3(0f, 1f, -t),
+                new Vector3(t, 0f, -1f), new Vector3(t, 0f, 1f), new Vector3(-t, 0f, -1f), new Vector3(-t, 0f, 1f),
+            };
+            int[] faces =
+            {
+                0, 11, 5, 0, 5, 1, 0, 1, 7, 0, 7, 10, 0, 10, 11, 1, 5, 9, 5, 11, 4, 11, 10, 2, 10, 7, 6, 7, 1, 8,
+                3, 9, 4, 3, 4, 2, 3, 2, 6, 3, 6, 8, 3, 8, 9, 4, 9, 5, 2, 4, 11, 6, 2, 10, 8, 6, 7, 9, 8, 1,
+            };
+            var corners = new List<Vector3>();
+            for (int f = 0; f < faces.Length; f += 3)
+            {
+                Vector3 a = p[faces[f]].normalized, b = p[faces[f + 1]].normalized, c = p[faces[f + 2]].normalized;
+                Vector3 ab = ((a + b) * 0.5f).normalized, bc = ((b + c) * 0.5f).normalized, ca = ((c + a) * 0.5f).normalized;
+                corners.AddRange(new[] { a, ab, ca, b, bc, ab, c, ca, bc, ab, bc, ca });
+            }
+            return _ball = corners.ToArray();
+        }
+
+        /// <summary>A lump: the icosphere scaled to size, its surface pushed in and out by up to rough
+        /// by noise over its directions (so faces that share a corner still meet), each face flat.</summary>
+        static void Lump(List<Vector3> vertices, List<int> triangles, Vector3 at, Vector3 size, float rough, float seed)
+        {
+            foreach (Vector3 d in Ball())
+            {
+                float bump = 1f + rough * (2f * Mathf.PerlinNoise(d.x * 1.3f + seed, d.y * 1.3f + d.z * 0.9f + seed * 0.7f) - 1f);
+                triangles.Add(vertices.Count);
+                vertices.Add(at + Vector3.Scale(d * bump, size));
+            }
+        }
+
+        /// <summary>Branching coral: three to six limbs leaning out from one foot, half of them forked.</summary>
+        static void Branches(List<Vector3> vertices, List<int> triangles, Vector3 at, float height, System.Random rng)
+        {
+            float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
+            for (int n = rng.Next(3, 7); n > 0; n--)
+            {
+                Vector3 axis = (Vector3.up + new Vector3(R(-0.6f, 0.6f), 0f, R(-0.6f, 0.6f))).normalized;
+                Vector3 foot = at + new Vector3(R(-0.25f, 0.25f), 0f, R(-0.25f, 0.25f)) * height;
+                float length = height * R(0.6f, 1f), radius = height * R(0.05f, 0.09f);
+                Vector3 top = Limb(vertices, triangles, foot, axis, length, radius);
+                if (rng.NextDouble() < 0.5)
+                    Limb(vertices, triangles, Vector3.Lerp(foot, top, 0.6f), (axis + new Vector3(R(-0.8f, 0.8f), 0.3f, R(-0.8f, 0.8f))).normalized,
+                         length * 0.5f, radius * 0.7f);
+            }
+        }
+
+        /// <summary>A five-sided limb from foot along axis, tapering to a point; returns where its
+        /// sides end.</summary>
+        static Vector3 Limb(List<Vector3> vertices, List<int> triangles, Vector3 foot, Vector3 axis, float length, float radius)
+        {
+            const int Sides = 5;
+            Vector3 a = Vector3.Cross(axis, Mathf.Abs(axis.z) < 0.9f ? Vector3.forward : Vector3.right).normalized, b = Vector3.Cross(a, axis);
+            Vector3 top = foot + axis * length, tip = top + axis * radius * 1.5f;
+            for (int s = 0; s < Sides; s++)
+            {
+                float t0 = 2f * Mathf.PI * s / Sides, t1 = 2f * Mathf.PI * (s + 1) / Sides;
+                Vector3 o0 = a * Mathf.Cos(t0) + b * Mathf.Sin(t0), o1 = a * Mathf.Cos(t1) + b * Mathf.Sin(t1);
+                int i = vertices.Count;
+                vertices.AddRange(new[] { foot + o0 * radius, top + o0 * radius * 0.4f, top + o1 * radius * 0.4f, foot + o1 * radius,
+                                          top + o0 * radius * 0.4f, tip, top + o1 * radius * 0.4f });
+                triangles.AddRange(new[] { i, i + 1, i + 2, i, i + 2, i + 3, i + 4, i + 5, i + 6 });
+            }
+            return top;
+        }
+
+        /// <summary>A sea fan: a half disc standing on its edge, its rim ragged and waved, seen from
+        /// both sides.</summary>
+        static void Fan(List<Vector3> vertices, List<int> triangles, Vector3 at, float radius, float yaw, System.Random rng)
+        {
+            const int Spokes = 9;
+            var side = new Vector3(Mathf.Cos(yaw), 0f, Mathf.Sin(yaw));
+            Vector3 wave = Vector3.Cross(side, Vector3.up) * 0.12f * radius;
+            var rim = new Vector3[Spokes + 1];
+            for (int s = 0; s <= Spokes; s++)
+            {
+                float angle = Mathf.Lerp(-1.25f, 1.25f, s / (float)Spokes);
+                rim[s] = at + (Vector3.up * Mathf.Cos(angle) + side * Mathf.Sin(angle)) * radius * (0.85f + 0.15f * (float)rng.NextDouble())
+                         + wave * Mathf.Sin(s * 1.7f);
+            }
+            for (int s = 0; s < Spokes; s++)
+            {
+                int i = vertices.Count;
+                vertices.AddRange(new[] { at, rim[s], rim[s + 1], at, rim[s + 1], rim[s] });
+                triangles.AddRange(new[] { i, i + 1, i + 2, i + 3, i + 4, i + 5 });
+            }
+        }
+
+        static Material EnsureFlat(string path, Color colour, float smoothness)
+        {
+            var material = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("Universal Render Pipeline/Lit"));
+                AssetDatabase.CreateAsset(material, path);
+            }
+            material.SetColor("_BaseColor", colour);
+            material.SetFloat("_Smoothness", smoothness);
+            EditorUtility.SetDirty(material);
+            return material;
+        }
+
+        /// <summary>Light coming down through the water, slanting as the low sun's does once the
+        /// surface has bent it: pale shafts from just under the surface fading out above the bed,
+        /// each two crossed planes, clear of the tube. Returns how many.</summary>
+        static int Shafts(GameObject parent, System.Random rng)
+        {
+            float R(float a, float b) => a + (float)rng.NextDouble() * (b - a);
+            float top = LakeLevelY - 0.3f;
+            Vector3 run = ShaftDown * ((top - (LakeBedY + 4f)) / -ShaftDown.y);
+            Vector3 p1 = Vector3.Cross(ShaftDown, Vector3.forward).normalized, p2 = Vector3.Cross(ShaftDown, p1).normalized;
+            var mesh = (vertices: new List<Vector3>(), uvs: new List<Vector2>(), triangles: new List<int>());
+            int count = 0;
+            for (int attempt = 0; attempt < ShaftCount * 10 && count < ShaftCount; attempt++)
+            {
+                float width = R(3f, 7f);
+                var head = new Vector3(R(LakeWestX + 10f - run.x, LakeEastX - 10f), top, LakeZ + R(-110f, 110f));
+                Vector3 foot = head + run;
+                float clear = ShaftClearM + width;
+                if (Mathf.Abs(head.z - LakeZ) < clear || Mathf.Abs(foot.z - LakeZ) < clear || (head.z - LakeZ) * (foot.z - LakeZ) < 0f
+                    || !InLake(head.x, head.z) || !InLake(foot.x, foot.z)) continue;
+                foreach (Vector3 across in new[] { p1, p2 })
+                {
+                    int b = mesh.vertices.Count;
+                    Vector3 half = across * width * 0.5f;
+                    mesh.vertices.AddRange(new[] { head - half, head + half, foot + half, foot - half });
+                    mesh.uvs.AddRange(new[] { new Vector2(0f, 0f), new Vector2(1f, 0f), new Vector2(1f, 1f), new Vector2(0f, 1f) });
+                    mesh.triangles.AddRange(new[] { b, b + 1, b + 2, b, b + 2, b + 3 });
+                }
+                count++;
+            }
+            GameObject go = AddTextured("Light Shafts", parent, mesh, EnsureShaft());
+            var renderer = go.GetComponent<MeshRenderer>();
+            renderer.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            renderer.receiveShadows = false;
+            return count;
+        }
+
+        /// <summary>A shaft of light: white, see-through, soft at its sides, strongest at its head
+        /// and gone by its foot, drawn from both sides.</summary>
+        static Material EnsureShaft()
+        {
+            System.IO.Directory.CreateDirectory(ArtFolder);
+            string texturePath = $"{ArtFolder}/LightShaft.png";
+            const int Width = 32, Height = 128;
+            var texture = new Texture2D(Width, Height, TextureFormat.RGBA32, false);
+            for (int y = 0; y < Height; y++)
+            for (int x = 0; x < Width; x++)
+            {
+                float u = (x + 0.5f) / Width, w = (y + 0.5f) / Height;
+                float alpha = Mathf.Pow(Mathf.Sin(Mathf.PI * u), 1.5f) * Mathf.Pow(1f - w, 1.5f) * Mathf.SmoothStep(0f, 1f, w * 12f);
+                texture.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
+            }
+            System.IO.File.WriteAllBytes(texturePath, texture.EncodeToPNG());
+            UnityEngine.Object.DestroyImmediate(texture);
+            AssetDatabase.ImportAsset(texturePath);
+            var importer = (TextureImporter)AssetImporter.GetAtPath(texturePath);
+            importer.alphaIsTransparency = true;
+            importer.wrapMode = TextureWrapMode.Clamp;
+            importer.SaveAndReimport();
+
+            var material = AssetDatabase.LoadAssetAtPath<Material>(ShaftMaterialPath);
+            if (material == null)
+            {
+                material = new Material(Shader.Find("Universal Render Pipeline/Unlit"));
+                AssetDatabase.CreateAsset(material, ShaftMaterialPath);
+            }
+            material.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(texturePath));
+            material.SetColor("_BaseColor", new Color(0.85f, 0.97f, 1f, 0.5f));
+            material.SetFloat("_Surface", 1f);
+            material.SetFloat("_Blend", 0f);
+            material.SetFloat("_Cull", 0f);
+            material.SetFloat("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            material.SetFloat("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            material.SetFloat("_ZWrite", 0f);
+            material.SetOverrideTag("RenderType", "Transparent");
+            material.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
             EditorUtility.SetDirty(material);
             return material;
         }
