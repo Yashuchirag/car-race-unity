@@ -42,7 +42,7 @@ MonoBehaviour:
     longC: 1.65
     longE: 0.9
     loadSensitivity: 0.18
-    nominalLoad: 5000
+    nominalLoad: 15000
     relaxationLength: 0.42
     radius: 0.36
     inertia: 1.7
@@ -56,7 +56,7 @@ MonoBehaviour:
     longC: 1.65
     longE: 0.9
     loadSensitivity: 0.18
-    nominalLoad: 5000
+    nominalLoad: 15000
     relaxationLength: 0.42
     radius: 0.36
     inertia: 1.7

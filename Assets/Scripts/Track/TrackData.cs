@@ -72,6 +72,38 @@ namespace CarRace.Track
 
         public Vector3 UpAt(int index) => Up != null ? Up[Wrap(index)] : Vector3.UnitY;
 
+        /// <summary>Run-up a reset leaves before a jump, metres: from it, at the planned speed,
+        /// a car holding the throttle clears every jump on the imaginary circuit (--jumps --rolling).</summary>
+        public const float JumpRunUpM = 500f;
+
+        /// <summary>
+        /// Where a reset on an authored 3D layout puts a car that was at <paramref name="index"/>,
+        /// and how fast: the last nearly level road before it that is not in the air, at rest; a car
+        /// stopped on a wall or a ceiling falls off it, and over a gap there is no road. If a jump
+        /// starts within JumpRunUpM ahead of that, the place is moved back to JumpRunUpM before the
+        /// jump and the car starts moving at the planned speed there, a rolling reset: at rest at a
+        /// ramp's foot no car can clear the gap (your drive, 2026-12-08).
+        /// </summary>
+        public int RecoveryIndex(int index, out float speedMs)
+        {
+            speedMs = 0f;
+            int i = Wrap(index);
+            for (int back = 0; back < Count && !Level(i); back++) i = Wrap(i - 1);
+            int runUp = (int)MathF.Round(JumpRunUpM / SampleSpacingM);
+            for (int ahead = 0; ahead <= runUp; ahead++)
+            {
+                if (!IsAir(Wrap(i + ahead))) continue;
+                i = Wrap(i + ahead - runUp);
+                for (int back = 0; back < Count && !Level(i); back++) i = Wrap(i - 1);
+                speedMs = PlannedSpeed != null ? PlannedSpeed[i] : 0f;
+                break;
+            }
+            return i;
+        }
+
+        // About 25 degrees of bank or climb, which a car stopped on settles onto its wheels.
+        bool Level(int i) => UpAt(i).Y >= 0.9f && !IsAir(i);
+
         /// <summary>The direction to the right of <paramref name="forward"/> in the road's own
         /// plane at <paramref name="index"/>; on a flat circuit, Right(forward).</summary>
         public Vector3 RightAt(int index, Vector3 forward)

@@ -145,6 +145,12 @@ namespace CarRace.UnityGame
             _wheelbase = wheelbase;
         }
 
+        /// <summary>How hard the car is pressed onto the road against its weight alone, which the
+        /// car sets before each Tick: 1 without a fan, about 3 with the Aether's on. The grip, and
+        /// so the turn a held key asks for, scales with it; at the reference car's 0.94 g a held key
+        /// could not turn the Aether through the imaginary circuit's fast corners (2026-10-17).</summary>
+        public float Pressed { get; set; } = 1f;
+
         /// <summary>
         /// Advances the assisted steering by one physics step. Called once per step by the car,
         /// before Read, so that Read itself has no side effects and the readout and telemetry
@@ -191,7 +197,7 @@ namespace CarRace.UnityGame
             float v = MathF.Max(MathF.Abs(speed), 3f);
             float yawRate = Vec3.Dot(body.AngularVelocity, body.Up);
 
-            float wantedYaw = _request * cornerReach * lateralGripMs2 / v;
+            float wantedYaw = _request * cornerReach * lateralGripMs2 * MathF.Max(Pressed, 1f) / v;
             float wheel = MathF.Atan(_wheelbase * wantedYaw / v)
                         + yawGain * _wheelbase / v * (wantedYaw - yawRate);
             float dead = slipDeadDegrees * (MathF.PI / 180f);

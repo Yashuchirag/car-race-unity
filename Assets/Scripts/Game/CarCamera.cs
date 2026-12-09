@@ -15,7 +15,6 @@ namespace CarRace.UnityGame
     /// On an authored 3D layout (PLAN_IMAGINARY_CIRCUIT.md) the chase camera rolls with the
     /// road: while the car has wheels on it the camera's up eases to the car's, so a wall or a
     /// ceiling stays the floor of the picture, and in the air it eases back to the world's.
-    /// Settings has a level horizon instead (LevelHorizon), for anyone the roll makes queasy.
     /// On a circuit nothing rolls: the chase camera there is the one it always was.
     /// </summary>
     public sealed class CarCamera : MonoBehaviour
@@ -66,27 +65,10 @@ namespace CarRace.UnityGame
         CarController _car;
         Vector3 _up = Vector3.up, _heading = Vector3.forward;   // the rolling chase's up and smoothed heading
 
-        const string LevelHorizonKey = "CameraLevelHorizon";
-        static int _levelHorizon = -1;
-
-        /// <summary>From Settings: on walls and upside down the camera keeps the world's up, as on
-        /// a circuit, instead of rolling with the road.</summary>
-        public static bool LevelHorizon
-        {
-            get
-            {
-                if (_levelHorizon < 0) _levelHorizon = PlayerPrefs.GetInt(LevelHorizonKey, 0);
-                return _levelHorizon == 1;
-            }
-            set
-            {
-                _levelHorizon = value ? 1 : 0;
-                PlayerPrefs.SetInt(LevelHorizonKey, _levelHorizon);
-                PlayerPrefs.Save();
-            }
-        }
-
-        bool Rolls => _car != null && _car.RoadIndex >= 0 && !LevelHorizon;
+        // Always on a 3D layout: Settings had a level horizon, and kept level the camera looked
+        // straight ahead while the car went up the Curl, a loop or a tube, at the road's underside
+        // or black (your drive, 2026-12-09), so it went. Nothing rolls on a circuit anyway.
+        bool Rolls => _car != null && _car.RoadIndex >= 0;
 
         void Awake()
         {
@@ -186,16 +168,30 @@ namespace CarRace.UnityGame
         }
 
         /// <summary>
-        /// The chase camera on a 3D layout: FollowChase about the camera's own up rather than the
-        /// world's. Its up eases to the car's while two wheels are on the road and to the world's
-        /// in the air; turned all the way over, as leaving the Curl upside down, it rolls about
+        /// The chase camera on a 3D layout: held in the car's own frame while two wheels are on
+        /// the road, and in the air FollowChase about the camera's own up, which eases to the
+        /// world's; turned all the way over, as leaving the Curl upside down, it rolls about
         /// the line of sight, the way the car's own half roll goes.
         /// </summary>
         void FollowRolling(Vector3 velocity, float speed)
         {
             int grounded = 0;
             foreach (var wheel in _car.Sim.Wheels) if (wheel.Grounded) grounded++;
-            Vector3 wantUp = grounded >= 2 ? target.up : Vector3.up;
+            if (grounded >= 2)
+            {
+                // On the road, held in the car's own frame. Smoothed, the camera's heading and up
+                // fell far behind where the road turns fast: up the Curl the car pitches through
+                // 90 degrees in under a second, and the camera looked 80 degrees off it, at the
+                // road's underside or nothing (the autopilot's camera at 1172 m, 2026-12-09).
+                _up = target.up;
+                _heading = target.forward;
+                _rigPosition = target.position + target.forward * chaseOffset.z + target.up * chaseOffset.y
+                             + target.right * chaseOffset.x;
+                transform.position = KeptOnCarSide(_rigPosition);
+                transform.rotation = Quaternion.LookRotation(target.forward, target.up);
+                return;
+            }
+            Vector3 wantUp = Vector3.up;
             _up = Turn(_up, wantUp, 1f - Mathf.Exp(-Time.deltaTime / rollLag), transform.forward);
 
             Vector3 heading = speed > 1.5f && Vector3.Dot(velocity, target.forward) > 0f ? velocity : target.forward;
@@ -210,10 +206,42 @@ namespace CarRace.UnityGame
                            + _up * chaseOffset.y
                            + target.right * chaseOffset.x;
             _rigPosition = Vector3.Lerp(_rigPosition, anchor, follow);
-            transform.position = _rigPosition;
+            transform.position = KeptOnCarSide(_rigPosition);
 
-            Vector3 facing = Flatten(target.forward, _up, _heading);
-            transform.rotation = Quaternion.LookRotation(Turn(facing, _heading, lookIntoCorner, _up), _up);
+            // In the air, at the car and a little past it along its path: aimed along the
+            // smoothed heading, leaving the Curl upside down the camera looked at the sky with
+            // the car out of the picture (the autopilot's camera at 1358 m, 2026-12-09).
+            Vector3 aim = target.position + (speed > 1.5f ? velocity / speed : target.forward) * AirAimAheadM - transform.position;
+            if (aim.sqrMagnitude > 1e-4f) transform.rotation = Quaternion.LookRotation(aim, _up);
+        }
+
+        const float AirAimAheadM = 6f;
+
+        readonly RaycastHit[] _hits = new RaycastHit[8];
+        const float RoadClearM = 0.4f;
+
+        /// <summary>
+        /// <paramref name="wanted"/>, or nearer the car if the road or a wall stands between them:
+        /// where the road bends up as sharply as the Curl's, a rig lagging behind the car is
+        /// past the bend's outside, under the road, and the view was its underside or black
+        /// (your drive and the autopilot's shot at 1172 m, 2026-12-09). The car's own colliders,
+        /// and triggers, are not in the way.
+        /// </summary>
+        Vector3 KeptOnCarSide(Vector3 wanted)
+        {
+            Vector3 from = target.position + target.up * 0.6f;
+            Vector3 toward = wanted - from;
+            float length = toward.magnitude;
+            if (length < 1e-3f) return wanted;
+            int count = Physics.RaycastNonAlloc(from, toward / length, _hits, length + RoadClearM,
+                                                Physics.DefaultRaycastLayers, QueryTriggerInteraction.Ignore);
+            float nearest = length;
+            for (int i = 0; i < count; i++)
+            {
+                if (_hits[i].transform.IsChildOf(target)) continue;
+                nearest = Mathf.Min(nearest, _hits[i].distance - RoadClearM);
+            }
+            return from + toward / length * Mathf.Max(nearest, 0.5f);
         }
 
         /// <summary><paramref name="v"/> in the plane square to <paramref name="up"/>, or the

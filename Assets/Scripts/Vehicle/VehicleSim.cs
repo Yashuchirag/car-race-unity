@@ -105,7 +105,8 @@ namespace CarRace.Vehicle
         /// fly it: while lifting, steering banks the car, which is what makes lift curve its path,
         /// and the nose is kept pointing where the car is going, as a pilot's feet keep an
         /// aeroplane's; with no lift to turn with, steering just turns the car. Landing, it holds the
-        /// car square to the road under its wheels. With three wheels down it does nothing. Off,
+        /// car square to the road under its wheels, and lifts as late as it can to bring it down
+        /// at SoftLandingMs (Cushion). With three wheels down it does nothing. Off,
         /// the attitude thrusters follow AirPitch, AirYaw and AirRoll directly. On by default.
         /// </summary>
         public bool FlightAssist = true;
@@ -120,6 +121,7 @@ namespace CarRace.Vehicle
         /// <summary>Height of the car's floor over the surface straight below, m; infinity when
         /// there is none within reach of the ceiling's probe.</summary>
         public float HeightAboveSurface { get; private set; } = float.PositiveInfinity;
+        float _lastHeight = float.PositiveInfinity;
 
         const float BumpStopSquashM = 0.06f;       // most a bump stop compresses
 
@@ -132,9 +134,14 @@ namespace CarRace.Vehicle
         /// <summary>Bank at full steering while lifting, rad.</summary>
         public const float AirBankMax = 0.6f;
         const float AirNoseGain = 3f;               // rad/s of yaw per rad between the nose and the path
+        const float AirSteerDeadband = 0.05f;       // steering under this in the air is none
         const float AssistRateGain = 25f;           // 1/s: thrusters act at once, so the rate loop is quick
         const float AssistLinearGain = 8f;          // 1/s, near level
         const float AssistBrakeMargin = 0.85f;      // share of the thrusters' torque planned for stopping
+        public const float SoftLandingMs = 3f;      // the assist's touchdown speed, m/s down
+        const float BoostFadeMs = 5f;               // boost fades to nothing over this much below its top speed
+        const float CushionShare = 0.8f;            // share of the lift's deceleration it plans on
+        const float ClosingMarginMs = 2f;           // closing faster than the fall by more is a jump in the gap
 
         public VehicleSim(CarConfig config)
         {
@@ -188,7 +195,19 @@ namespace CarRace.Vehicle
             AirKg = Config.TankAirKg;
             FanForce = FanSeal = RearThrust = LiftThrust = 0f;
             AttitudeTorque = Vector3.Zero;
-            HeightAboveSurface = float.PositiveInfinity;
+            HeightAboveSurface = _lastHeight = float.PositiveInfinity;
+        }
+
+        /// <summary>
+        /// After Reset, for a car put down already moving forward at <paramref name="speedMs"/>,
+        /// as the imaginary circuit's reset before a jump does: every wheel turning at road speed
+        /// and the gearbox in the gear for it, so the tyres do not lock and skid the first step.
+        /// </summary>
+        public void RollAt(float speedMs)
+        {
+            foreach (var w in Wheels)
+                w.AngularVelocity = speedMs / (w.IsFront ? Config.TyreFront.Radius : Config.TyreRear.Radius);
+            Drivetrain.RollAt(speedMs, Config.TyreRear.Radius);
         }
 
         public Wrench Step(in BodyState body, in VehicleInputs input, IGround ground, float dt)
@@ -561,15 +580,40 @@ namespace CarRace.Vehicle
             }
 
             float lift = Clamp(input.Lift, 0f, 1f) * Config.ThrustLiftN;
+            if (FlightAssist && grounded == 0)
+            {
+                // The ground itself below, not the road's line across a gap, which the ceiling is
+                // measured from: landing on that line, the assist flew a car that came too slowly
+                // to a gap across it. How fast the car closes on it: over a road falling away, as a
+                // jump's landing does, much slower than it falls.
+                var below = ground.Probe(body.Position, -Vector3.UnitY, Config.CeilingM + CeilingProbeMarginM, 0.05f);
+                float height = below.Hit ? below.Distance - Config.CgHeight : float.PositiveInfinity;
+                float closing = float.IsPositiveInfinity(height) || float.IsPositiveInfinity(_lastHeight) || dt <= 0f
+                    ? -body.Velocity.Y : (_lastHeight - height) / dt;
+                _lastHeight = height;
+                lift = MathF.Max(lift, Cushion(body, CurrentMass, height, closing));
+            }
+            else _lastHeight = float.PositiveInfinity;
             if (lift > 0f && !float.IsPositiveInfinity(HeightAboveSurface))
                 lift = MathF.Min(lift, CeilingLift(body, CurrentMass));
-            float rear = Clamp(input.Boost, 0f, 1f) * Config.ThrustRearN;
+            // Boost fades out over the last BoostFadeMs below the top speed, so it eases off
+            // rather than cutting out with a jolt. On the car's whole speed, not its speed along
+            // its nose: rolling back upright off the Curl the nose swings off the way the car is
+            // going, that read slow, and full boost pushed it 10 m/s sideways off the road.
+            float rear = Clamp(input.Boost, 0f, 1f) * Config.ThrustRearN
+                       * Clamp((Config.BoostTopSpeedMs - body.Velocity.Length()) / BoostFadeMs, 0f, 1f);
             // The attitude thrusters work until the car is down on three wheels: on one or two it
             // is landing, and nothing else holds it square to the road while it settles.
             Vector3 torque = grounded < 3 ? Attitude(body, input, lift) : Vector3.Zero;
 
+            // With the assist on, holding the car square costs no air: at 450 km/h the downforce
+            // pitches the car nose up by about 1,500 N m, and a tank emptied on boost and lift over
+            // the Red Canyon gap left nothing against it; the car flipped end over end, and upside
+            // down its downforce carried it 118 m up (your drive, 2026-12-09). The tank still
+            // limits boost and lift, and flying by hand with the assist off.
+            bool freeAttitude = FlightAssist;
             float thrust = lift + rear
-                         + (MathF.Abs(torque.X) + MathF.Abs(torque.Y) + MathF.Abs(torque.Z)) / MathF.Max(Config.AttitudeLeverM, 0.1f);
+                         + (freeAttitude ? 0f : (MathF.Abs(torque.X) + MathF.Abs(torque.Y) + MathF.Abs(torque.Z)) / MathF.Max(Config.AttitudeLeverM, 0.1f));
             float needed = thrust / MathF.Max(Config.ExhaustSpeedMs, 1f) * dt;
             if (needed > 0f)
             {
@@ -577,14 +621,39 @@ namespace CarRace.Vehicle
                 AirKg = MathF.Max(0f, AirKg - needed * share);
                 lift *= share;
                 rear *= share;
-                torque *= share;
+                if (!freeAttitude) torque *= share;
             }
 
             LiftThrust = lift;
             RearThrust = rear;
             AttitudeTorque = torque;
-            wrench.Force += body.Up * lift + body.Forward * rear;
+            // In the air the assist aims boost along the way the car is going, not along its nose:
+            // rolling back upright off the Curl at 450 km/h the nose swings off the path, and boost
+            // along it pushed the car 6 m/s sideways, off the landing (boost held, 2026-12-09).
+            Vector3 boostDir = body.Forward;
+            if (FlightAssist && grounded == 0 && body.Velocity.LengthSquared() > 1f)
+                boostDir = Vector3.Normalize(body.Velocity);
+            wrench.Force += body.Up * lift + boostDir * rear;
             wrench.Torque += body.ToWorldDirection(torque);
+        }
+
+        /// <summary>
+        /// The assist's landing: the lift that brings the car down onto the ground <paramref name="above"/> metres below at
+        /// SoftLandingMs, fired only once braking at CushionShare of what lift can do is needed, so
+        /// it spends as little air as it can. A car dropping onto the road at speed bounced off its
+        /// bump stops and left the road (2026-10-17); a driver can still lift for themselves.
+        /// <paramref name="closing"/> is how fast the gap below shrinks, never more than the fall
+        /// and a little: a wall or a lip coming in under the car reads as a jump in the gap.
+        /// </summary>
+        float Cushion(in BodyState body, float mass, float above, float closing)
+        {
+            float upY = body.Up.Y, fall = MathF.Min(closing, -body.Velocity.Y + ClosingMarginMs);
+            if (upY < 0.5f || fall <= SoftLandingMs || float.IsPositiveInfinity(above)) return 0f;
+            float height = MathF.Max(above - Config.SuspensionRestLength, 0.05f);
+            float need = (fall * fall - SoftLandingMs * SoftLandingMs) / (2f * height);
+            float most = Config.ThrustLiftN * upY / mass - Physics.Gravity;
+            if (most <= 0f || need < CushionShare * most) return 0f;
+            return Clamp(mass * (Physics.Gravity + need) / upY, 0f, Config.ThrustLiftN);
         }
 
         /// <summary>
@@ -650,12 +719,18 @@ namespace CarRace.Vehicle
             var flatVelocity = new Vector3(body.Velocity.X, 0f, body.Velocity.Z);
             Vector3 nose = body.Forward;
             nose.Y = 0f;
-            if (lift > 0f && flatVelocity.Length() > 3f && nose.LengthSquared() > 1e-4f && touching.LengthSquared() < 1e-6f)
+            // With the steering left alone, the same: a car that lands crabbing at speed slides off
+            // the road (2026-10-17).
+            bool aligning = lift > 0f || MathF.Abs(steer) < AirSteerDeadband;
+            if (aligning && flatVelocity.Length() > 3f && nose.LengthSquared() > 1e-4f && touching.LengthSquared() < 1e-6f)
             {
                 Vector3 going = Vector3.Normalize(flatVelocity);
                 nose = Vector3.Normalize(nose);
                 float slip = MathF.Atan2(Vector3.Dot(Vector3.Cross(nose, going), Vector3.UnitY), Vector3.Dot(nose, going));
-                wantYaw = AirNoseGain * slip;
+                // The slip is about the world's up and the turn about the car's: upside down, as
+                // off the Curl, they are opposite, and unscaled this swung the nose further off
+                // the way the car was going, 6 to 10 m/s sideways at 450 km/h (2026-12-09).
+                wantYaw = AirNoseGain * slip * body.Up.Y;
             }
 
             Vector3 up = body.Up;

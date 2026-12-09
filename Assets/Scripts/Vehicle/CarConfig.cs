@@ -179,6 +179,7 @@ namespace CarRace.Vehicle
         public float FanSealGapM = 0.05f;
 
         public float ThrustRearN;          // N, the rear thrusters together: boost
+        public float BoostTopSpeedMs = float.PositiveInfinity;   // m/s past which boost no longer pushes
         public float ThrustLiftN;          // N, the corner thrusters together, along the car's up
         public float AttitudeTorqueNm;     // N m, the most the attitude thrusters make about any axis
         /// <summary>Lever arm of the attitude thrusters, m: their air use is torque over this,
@@ -245,7 +246,10 @@ namespace CarRace.Vehicle
         /// number. Mass is the car with an empty tank: 1700 kg, and 2025 kg full.
         ///
         /// The suspension is stiff because the fan loads it: at full suction on the flat the
-        /// springs carry three times the car's weight. Tyres and brakes are a hypercar's. The
+        /// springs carry three times the car's weight. Tyres and brakes are a hypercar's, the
+        /// tyres rated for that load: at the 5000 N of a car without a fan their grip per newton
+        /// fell by 40% at the rear under suction, and the car spun out of a steady corner at 1.3 g
+        /// (2026-10-17); rated at the 15 kN a tyre carries under suction it holds 3.2 g. The
         /// motors are an engine of about 900 kW through the existing gearbox, which is what the
         /// drivetrain models; a single speed would need a gearbox the drivetrain does not have.
         /// </summary>
@@ -257,7 +261,7 @@ namespace CarRace.Vehicle
                 LatB = 18f, LatC = 1.30f, LatE = 0.97f,
                 LongB = 12f, LongC = 1.65f, LongE = 0.90f,
                 LoadSensitivity = 0.18f,
-                NominalLoad = 5000f,
+                NominalLoad = 15000f,
                 RelaxationLength = 0.42f,
                 Radius = 0.36f,
                 Inertia = 1.70f,
@@ -312,6 +316,10 @@ namespace CarRace.Vehicle
                 FanSuctionN = 2f * (Dry + Air) * Physics.Gravity,
                 FanSealGapM = 0.05f,
                 ThrustRearN = 24000f,
+                // The imaginary circuit's corners and jumps are laid for 450 km/h; held from the
+                // start, boost took the car off the Curl at 487 and on to 505 in the air, over the
+                // landing and off the road (your drive, 2026-12-09). It now stops pushing there.
+                BoostTopSpeedMs = 125f,
                 ThrustLiftN = 32000f,
                 AttitudeTorqueNm = 8000f,
                 TankAirKg = Air,

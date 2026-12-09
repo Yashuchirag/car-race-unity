@@ -20,6 +20,11 @@ namespace CarRace.UnityGame
     /// the road is a wall and where it is upside down; with -autopilotLaps N it quits after N,
     /// once it has saved one from each of the scene's views as well. After its first lap it logs
     /// the frame rate in each setting: "AUTOPILOT fps by setting: Spaceport 131, ...".
+    ///
+    /// Driven by hand, every tenth of a second the log gets a DRIVE line: where, how fast, which
+    /// way up against the road, how far off the line and above the road, wheels down, and the
+    /// inputs; and a DRIVE RESET line at each R. Your drive is then something to read back, line
+    /// by line, against the harness (2026-12-09).
     /// </summary>
     public sealed class ImaginaryTrack : MonoBehaviour
     {
@@ -49,9 +54,17 @@ namespace CarRace.UnityGame
             if (track == null || car == null || !track.Is3D) { enabled = false; return; }
             _road = track.ToTrackData();
             car.UseRoad(_road);
+            float lowest = float.PositiveInfinity;
+            foreach (var p in _road.Centre) lowest = Mathf.Min(lowest, p.Y);
+            car.FallLimitY = Mathf.Min(car.FallLimitY, lowest - 30f);
             CarAudio.Attach(car, player: true);
 
-            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-autopilot") < 0) return;
+            if (Array.IndexOf(Environment.GetCommandLineArgs(), "-autopilot") < 0)
+            {
+                _recording = true;
+                car.Recovering += () => Debug.Log($"DRIVE RESET t {Time.timeSinceLevelLoad:0.00} s at {car.RoadIndex * _road.SampleSpacingM:0} m, {car.SpeedKph:0} km/h");
+                return;
+            }
             // Nobody sits at an autopilot run: without this the game pauses whenever its window
             // loses focus, the lap stalls and the frame rate counts the pause.
             Application.runInBackground = true;
@@ -132,6 +145,16 @@ namespace CarRace.UnityGame
                 string path = System.IO.Path.Combine(_shotFolder, $"{_shots[0].index * _road.SampleSpacingM:0000}m-{_shots[0].name}.png");
                 ScreenCapture.CaptureScreenshot(path);
                 Debug.Log($"AUTOPILOT screenshot {path}");
+                // Where the camera is against the car, for a shot the car is not in.
+                Camera camera = Camera.main;
+                if (camera != null)
+                {
+                    Vector3 at = car.transform.InverseTransformPoint(camera.transform.position);
+                    Vector3 looks = car.transform.InverseTransformDirection(camera.transform.forward);
+                    Vector3 seen = camera.WorldToViewportPoint(car.transform.position);
+                    Debug.Log($"AUTOPILOT camera at {at.x:0.0} {at.y:0.0} {at.z:0.0} in the car's frame, looking {looks.x:0.00} {looks.y:0.00} {looks.z:0.00}, "
+                            + $"the car at viewport {seen.x:0.00} {seen.y:0.00} depth {seen.z:0.0}");
+                }
                 _shots.RemoveAt(0);
             }
             _frames++;
@@ -186,6 +209,33 @@ namespace CarRace.UnityGame
             }
             yield return null;
             Application.Quit();
+        }
+
+        bool _recording;
+        float _driveClock;
+
+        void FixedUpdate()
+        {
+            if (!_recording) return;
+            _driveClock += Time.fixedDeltaTime;
+            if (_driveClock < 0.1f) return;
+            _driveClock = 0f;
+            int index = car.RoadIndex;
+            if (index < 0) return;
+            var body = Bridge.ReadBody(car.GetComponent<Rigidbody>());
+            var roadUp = _road.UpAt(index);
+            var offset = body.Position - _road.Centre[index];
+            var right = _road.RightAt(index, _road.Tangent(_road.Centre, index));
+            int down = 0;
+            foreach (var w in car.Sim.Wheels) if (w.Grounded) down++;
+            var input = car.LastInputs;
+            byte section = _road.Section[index];
+            Debug.Log($"DRIVE t {Time.timeSinceLevelLoad:0.00} s {index * _road.SampleSpacingM:0} m {SectionName(section)} {car.SpeedKph:0} km/h "
+                    + $"up.y {body.Up.Y:0.00} vs road {System.Numerics.Vector3.Dot(body.Up, roadUp):0.00} "
+                    + $"off line {System.Numerics.Vector3.Dot(offset, right):0.0} m of {(System.Numerics.Vector3.Dot(offset, right) >= 0f ? _road.WidthRight[index] : _road.WidthLeft[index]):0.0} "
+                    + $"above road {System.Numerics.Vector3.Dot(offset, roadUp) - car.Sim.Config.CgHeight:0.0} m wheels {down} "
+                    + $"thr {input.Throttle:0.00} brk {input.Brake:0.00} steer {input.Steer:0.00} boost {input.Boost:0} lift {input.Lift:0} "
+                    + $"air {car.Sim.AirShare * 100f:0}% seal {car.Sim.FanSeal:0.00}");
         }
 
         VehicleInputs Drive(BodyState body, float dt)

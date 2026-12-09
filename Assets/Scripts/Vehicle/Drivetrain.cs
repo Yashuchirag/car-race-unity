@@ -246,6 +246,18 @@ namespace CarRace.Vehicle
             _shiftTimer = _cfg.ShiftTimeSeconds;
         }
 
+        /// <summary>
+        /// After Reset, for a car put down already moving at <paramref name="roadSpeedMs"/>: the
+        /// lowest gear that holds that speed under 90% of the limiter, the engine turning with it.
+        /// </summary>
+        public void RollAt(float roadSpeedMs, float wheelRadius)
+        {
+            float wheelRpm = roadSpeedMs / wheelRadius * Physics.RadPerSecToRpm;
+            Gear = 1;
+            while (Gear < _cfg.GearRatios.Length && wheelRpm * TotalRatio > _cfg.RevLimitRpm * 0.9f) Gear++;
+            EngineRpm = MathF.Max(_cfg.IdleRpm, wheelRpm * TotalRatio);
+        }
+
         public void Reset()
         {
             Slipping = false;

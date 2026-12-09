@@ -60,6 +60,11 @@ namespace CarRace.UnityGame
                  "edge once fell for half a minute before anyone pressed respawn.")]
         [SerializeField] float fallLimitY = -30f;
 
+        /// <summary>The height below which the car has left the world. A 3D layout lowers it under
+        /// its own lowest road: the Red Canyon's floor is 159 m down, and a car put back on it
+        /// at -108 m was below -30 every step, so R put it back for ever (your drive, 2026-12-09).</summary>
+        public float FallLimitY { get => fallLimitY; set => fallLimitY = value; }
+
         public VehicleSim Sim { get; private set; }
 
         /// <summary>
@@ -69,6 +74,11 @@ namespace CarRace.UnityGame
         /// race code.
         /// </summary>
         public Func<(Vector3 position, Quaternion rotation)> RecoveryPose;
+
+        /// <summary>How fast Recover sets the car moving along the road, m/s, asked right after
+        /// RecoveryPose; null or 0 puts it down at rest. TrackRecovery's rolling reset before a
+        /// jump on the imaginary circuit.</summary>
+        public Func<float> RecoverySpeed;
 
         /// <summary>
         /// Drives the car in place of the keyboard when set: given the body this step and the
@@ -201,7 +211,10 @@ namespace CarRace.UnityGame
             if (transform.position.y < fallLimitY) Recover();
 
             if (driver != null)
+            {
+                driver.Pressed = 1f + Sim.FanForce / (Sim.CurrentMass * CarRace.Vehicle.Physics.Gravity);
                 driver.Tick(Time.fixedDeltaTime, Bridge.ReadBody(_body));
+            }
             VehicleInputs inputs = Autopilot != null ? Autopilot(Bridge.ReadBody(_body), Time.fixedDeltaTime)
                                  : driver != null ? driver.Read() : VehicleInputs.Coasting;
 
@@ -392,6 +405,12 @@ namespace CarRace.UnityGame
             if (RecoveryPose == null) { Respawn(); return; }
             var pose = RecoveryPose();
             PlaceAt(pose.position, pose.rotation);
+            float speed = RecoverySpeed?.Invoke() ?? 0f;
+            if (speed > 0f)
+            {
+                _body.linearVelocity = pose.rotation * Vector3.forward * speed;
+                Sim.RollAt(speed);
+            }
         }
 
         void PlaceAt(Vector3 position, Quaternion rotation)

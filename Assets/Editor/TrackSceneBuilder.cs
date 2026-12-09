@@ -49,8 +49,8 @@ namespace CarRace.UnityGame.EditorTools
         const float KerbBelowRadiusM = 150f;    // corners tighter than this get kerbs
         const int KerbRunOnSamples = 5;         // 10 m before and after
         const float PaintLiftM = 0.02f;
-        const string BarrierPhysicsPath = "Assets/Physics/Barrier.asset";
-        const string BarrierLayerName = "Barrier";
+        internal const string BarrierPhysicsPath = "Assets/Physics/Barrier.asset";
+        internal const string BarrierLayerName = "Barrier";
         const float BarrierHeightM = 1.2f;
         const float BarrierFootM = 0.5f;
         const float VergeWidthM = 15f;
@@ -843,7 +843,7 @@ namespace CarRace.UnityGame.EditorTools
         /// Written on every build, not only when the asset is missing, so a change here reaches
         /// a project built before it.
         /// </summary>
-        static void EnsureBarrierPhysics()
+        internal static void EnsureBarrierPhysics()
         {
             var barrier = LoadOrCreate(BarrierPhysicsPath, "Barrier");
             barrier.dynamicFriction = 0.3f;

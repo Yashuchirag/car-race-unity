@@ -16,9 +16,15 @@ namespace CarRace.Track
     {
         readonly TrackData _track;
         float _speedIntegral;
+        const float CorrectionShare = 0.6f;     // of the grip, for getting back to the line
+        const float BoostUnderShare = 0.7f;     // of the planned speed, under which a gap is boosted across
 
         /// <summary>Share of the layout's planned speed to hold.</summary>
         public float Pace = 1f;
+
+        /// <summary>False flies as a driver who never touches lift or boost in the air: the car
+        /// goes where its speed throws it, and every jump must still land it on the road.</summary>
+        public bool UseThrusters = true;
 
         public PathDriver3D(TrackData track) => _track = track;
 
@@ -45,8 +51,18 @@ namespace CarRace.Track
             float across = Physics.Gravity * right.Y / MathF.Max(speed * speed, 25f);
             // How fast the car is turning against the road: the damping that catches a slide early.
             float yawAgainstRoad = Vector3.Dot(b.AngularVelocity, up) - MathF.Abs(speed) * track.LineCurvature[index];
-            float wanted = MathF.Atan(cfg.Wheelbase * (track.LineCurvature[ahead] + across)) - 0.7f * heading
-                         - MathF.Atan2(2f * lateral, MathF.Max(MathF.Abs(speed), 6f)) - 0.15f * yawAgainstRoad;
+            // The bend to steer for, from road only: past a lip the path rolls the half turn back
+            // upright in a few metres, which reads as a 50 m bend, and from the top of the Curl
+            // the car steered for it and left the lip sliding sideways (2026-10-17).
+            float curve = track.IsAir(ahead) ? track.LineCurvature[index] : track.LineCurvature[ahead];
+            float feed = MathF.Atan(cfg.Wheelbase * (curve + across));
+            float correct = -0.7f * heading - MathF.Atan2(2f * lateral, MathF.Max(MathF.Abs(speed), 6f)) - 0.15f * yawAgainstRoad;
+            // A correction asks for no more turn than part of the grip gives at this speed: at 270 km/h
+            // full lock is still 12 degrees, a landing a few metres off line asked for all of it,
+            // and the car spun (2026-10-17).
+            float most = CorrectionShare * (Physics.Gravity + sim.FanForce / sim.CurrentMass);
+            float allowed = MathF.Atan(cfg.Wheelbase * most / MathF.Max(speed * speed, 25f));
+            float wanted = feed + Math.Clamp(correct, -allowed, allowed);
             input.Steer = Math.Clamp(wanted / lockRad, -1f, 1f);
 
             float target = track.PlannedSpeed[ahead] * Pace;
@@ -83,15 +99,19 @@ namespace CarRace.Track
                 float alpha = MathF.Atan2(Vector3.Dot(Vector3.Cross(velocity, toAim), Vector3.UnitY), Vector3.Dot(velocity, toAim));
                 float flatSpeed = MathF.Sqrt(b.Velocity.X * b.Velocity.X + b.Velocity.Z * b.Velocity.Z);
                 float sideways = 2f * flatSpeed * flatSpeed * MathF.Sin(alpha) / 20f;
-                input.Steer = Math.Clamp(MathF.Atan(sideways / Physics.Gravity) / VehicleSim.AirBankMax, -1f, 1f);
+                // Without the thrusters a bank turns nothing, and the lock would still be on at the landing.
+                input.Steer = UseThrusters ? Math.Clamp(MathF.Atan(sideways / Physics.Gravity) / VehicleSim.AirBankMax, -1f, 1f) : 0f;
                 float force;
                 if (overRoad)
                 {
-                    // Over road and not yet down on three wheels: settle onto it at walking pace,
-                    // or climb back to it if the car has come in under its surface.
+                    // Over road and not yet down on three wheels: leave the landing to the flight
+                    // assist, which lifts only as late as it can, unless the car has come in under
+                    // the road's surface and must climb back to it. Settling at walking pace, it
+                    // flew the length of a jump's landing on lift and boost and emptied the tank
+                    // (2026-10-17).
                     float above = Vector3.Dot(b.Position - track.Centre[index], track.UpAt(index)) - cfg.CgHeight;
-                    float wantClimb = Math.Clamp(-2f * above, -0.6f, 2f);
-                    force = sim.CurrentMass * (Physics.Gravity + 4f * (wantClimb - b.Velocity.Y));
+                    force = above < 0f ? sim.CurrentMass * (Physics.Gravity + 4f * (2f - b.Velocity.Y)) : 0f;
+                    if (force <= 0f) input.Steer = 0f;
                 }
                 else
                 {
@@ -109,7 +129,7 @@ namespace CarRace.Track
                     force = sim.CurrentMass * (Physics.Gravity + bend * onward * onward
                                                + 2.5f * (wantY - b.Position.Y) + 3f * (wantClimb - b.Velocity.Y));
                 }
-                input.Lift = Math.Clamp(force / upY / cfg.ThrustLiftN, 0f, 1f);
+                input.Lift = UseThrusters ? Math.Clamp(force / upY / cfg.ThrustLiftN, 0f, 1f) : 0f;
             }
             else
             {
@@ -117,7 +137,9 @@ namespace CarRace.Track
                 input.Lift = 0f;
             }
             float along = Vector3.Dot(b.Velocity, path);
-            input.Boost = along < target - 1f && Vector3.Dot(nose, path) > 0.9f ? 1f : 0f;
+            // Boost only to cross a gap the car has come to too slowly for: every jump lands a car
+            // from a little under flat out without it.
+            input.Boost = UseThrusters && !overRoad && along < BoostUnderShare * target && Vector3.Dot(nose, path) > 0.9f ? 1f : 0f;
             return input;
         }
 

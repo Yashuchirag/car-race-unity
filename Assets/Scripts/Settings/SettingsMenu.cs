@@ -8,7 +8,8 @@ namespace CarRace.UnityGame
     /// actually being reached shown beside it so the effect of a choice can be seen. Pausing
     /// stops time, so the race clock, the countdown and the physics all wait, except in a LAN
     /// race, which cannot wait for one player and has no Restart race. In a race it also
-    /// offers Restart race and Main menu (the lobby); the results screen uses the same two.
+    /// offers Restart race and Main menu (the lobby); the results screen uses the same two. In a
+    /// build with no lobby, as the imaginary circuit's alone, it offers Quit game.
     /// Added to every scene at startup, so no scene has to be rebuilt for it.
     /// </summary>
     public sealed class SettingsMenu : MonoBehaviour
@@ -61,7 +62,6 @@ namespace CarRace.UnityGame
         }
 
         static SettingsMenu _instance;
-        static readonly string[] HorizonNames = { "Rolls with the road", "Level horizon" };
 
         /// <summary>Opens the settings, or closes them: Esc, or the lobby's SETTINGS button.</summary>
         public static void Open() { if (_instance != null && !_instance._open) _instance.Toggle(); }
@@ -105,7 +105,7 @@ namespace CarRace.UnityGame
 
             // Restart and back to the lobby from a race, when the build has one.
             bool lobby = InRace;
-            float width = Hud.Px(560f), height = Hud.Px(lobby ? 560f : 490f);
+            float width = Hud.Px(560f), height = Hud.Px(470f);
             var panel = new Rect((Screen.width - width) * 0.5f, (Screen.height - height) * 0.5f, width, height);
             GUI.Box(panel, GUIContent.none);
             GUI.Box(panel, GUIContent.none);   // twice: one box is too faint to read over
@@ -137,24 +137,23 @@ namespace CarRace.UnityGame
             }
             y += Hud.Px(96f);
 
-            // On the imaginary circuit's walls and upside down: a camera that rolls with the
-            // road, or a level horizon for anyone the roll makes queasy (CarCamera).
-            GUI.Label(new Rect(panel.x, y, width, Hud.Px(28f)), "Camera on walls and upside down", _text);
-            y += Hud.Px(34f);
-            int horizon = GUI.SelectionGrid(new Rect(panel.x + Hud.Px(20f), y, gridWidth, Hud.Px(40f)),
-                                            CarCamera.LevelHorizon ? 1 : 0, HorizonNames, 2, _button);
-            if (horizon != (CarCamera.LevelHorizon ? 1 : 0))
-            {
-                GameAudio.Select();
-                CarCamera.LevelHorizon = horizon == 1;
-            }
-            y += Hud.Px(56f);
-
             GUI.Label(new Rect(panel.x, y, width, Hud.Px(28f)),
                       $"Running at {1f / Mathf.Max(_smoothedFrame, 1e-4f):0} fps        Esc: resume", _text);
 
-            if (!lobby) return;
             float half = (width - Hud.Px(52f)) * 0.5f;
+            if (!lobby)
+            {
+                // A build that opens straight onto a track, as the imaginary circuit's does, has
+                // no lobby to go back to, and had no way out at all (your drive, 2026-12-09).
+                var quit = new Rect(panel.x + Hud.Px(20f), y + Hud.Px(44f), width - Hud.Px(40f), Hud.Px(48f));
+                _hover.Watch(quit);
+                if (GUI.Button(quit, "Quit game", _button))
+                {
+                    GameAudio.Back();
+                    Application.Quit();
+                }
+                return;
+            }
             var restart = new Rect(panel.x + Hud.Px(20f), y + Hud.Px(44f), half, Hud.Px(48f));
             var menu = new Rect(panel.x + Hud.Px(32f) + half, y + Hud.Px(44f), half, Hud.Px(48f));
             // A LAN race is the host's to start, so there is no restarting it alone; the host

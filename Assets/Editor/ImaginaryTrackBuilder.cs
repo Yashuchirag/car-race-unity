@@ -25,7 +25,7 @@ namespace CarRace.UnityGame.EditorTools
     /// slab's collider is for the car's body, and for its wheels only where the road has none.
     ///
     /// Headless: Unity.exe -batchmode -quit -projectPath D:\Dev\CarRace -executeMethod
-    /// CarRace.UnityGame.EditorTools.ImaginaryTrackBuilder.BuildFromCommandLine [-layout journey]
+    /// CarRace.UnityGame.EditorTools.ImaginaryTrackBuilder.BuildFromCommandLine [-layout journey] [-grey]
     /// </summary>
     public static class ImaginaryTrackBuilder
     {
@@ -34,6 +34,10 @@ namespace CarRace.UnityGame.EditorTools
         {
             ("journey", "Eight settings"), ("proving", "Test layout"),
         };
+
+        /// <summary>-grey: every layout on plain ground, its settings left undressed, to drive a
+        /// moved road before the settings are fitted to it again (2026-12-08).</summary>
+        static bool Grey;
 
         /// <summary>A layout's scene, named for it as the circuits' are.</summary>
         public static string ScenePath(string name) => $"Assets/Scenes/{name}.unity";
@@ -67,8 +71,11 @@ namespace CarRace.UnityGame.EditorTools
         const int StartBehindSamples = 6;       // the car starts 12 m behind the line
         const float GroundY = -0.06f, GroundCellM = 10f, GroundMarginM = 400f;
         const float PitDepthM = 25f, PitBesideM = 6f, PitBelowRoadM = 5f;
+        const float CuttingBesideM = 12f;   // the cutting's floor reaches this far past the road's edge
         internal const float TunnelHeightM = 7f, TunnelWallGapM = 1.5f;
         const int SupportEverySamples = 15;      // 30 m
+        const float WallHeightM = 1.1f, WallTopM = 0.4f;
+        const int WallPieceSamples = 250;        // 500 m of road a piece
         const float SupportSideM = 3f, SupportFromM = 3f;
         const int RingEverySamples = 5, RingSegments = 32, Ribs = 8;
         const float RingWidthM = 0.6f, RingDepthM = 0.3f, RibWidthM = 0.35f, TubeClearM = 0.6f;
@@ -81,6 +88,7 @@ namespace CarRace.UnityGame.EditorTools
         public static void BuildFromCommandLine()
         {
             string[] args = Environment.GetCommandLineArgs();
+            Grey = Array.IndexOf(args, "-grey") >= 0;
             int i = Array.IndexOf(args, "-layout");
             if (i >= 0 && i + 1 < args.Length) Build(args[i + 1]);
             else foreach (var (file, _) in Layouts) Build(file);
@@ -175,10 +183,14 @@ namespace CarRace.UnityGame.EditorTools
             int rings = Tubes(root, centre, up, section, c.tube_pivot, c.width_left, c.width_right, tubeMaterial);
             int tunnels = Tunnels(root, centre, up, right, section, c.width_left, c.width_right, concrete);
             int supports = Supports(root, centre, up, forward, right, section, concrete);
+            TrackSceneBuilder.EnsureBarrierPhysics();
+            float walled = Walls(root, centre, up, right, c.width_left, c.width_right, section, Road, concrete,
+                                 AssetDatabase.LoadAssetAtPath<PhysicsMaterial>(TrackSceneBuilder.BarrierPhysicsPath),
+                                 SkidpadSceneBuilder.EnsureLayer(TrackSceneBuilder.BarrierLayerName));
             // A layout of several settings is dressed setting by setting on its own terrain; the
             // proving ground stays grey on a plain mesh.
             string[] settings = file.layout3d?.settings ?? new string[0];
-            bool dressed = settings.Length > 1 && c.setting != null && c.setting.Length == n;
+            bool dressed = settings.Length > 1 && c.setting != null && c.setting.Length == n && !Grey;
             int pitCells = 0;
             if (dressed)
             {
@@ -274,6 +286,7 @@ namespace CarRace.UnityGame.EditorTools
             }
             Debug.Log($"{file.name} built at {scenePath}: {file.length_m:0} m, {walls * file.sample_spacing_m:0} m on a wall, " +
                       $"{inverted * file.sample_spacing_m:0} m upside down, {rings} tube rings, {tunnels} tunnels, {supports} columns, " +
+                      $"{walled / 1000f:0.0} km of wall, " +
                       $"{pitCells} pit cells under the gaps. Press Play; -autopilot drives it.");
         }
 
@@ -346,8 +359,10 @@ namespace CarRace.UnityGame.EditorTools
         /// <summary>
         /// Square concrete columns under raised road, every SupportEverySamples where the road's
         /// underside is more than SupportFromM over the ground and the road is near level: not
-        /// under a loop or the Curl, whose road is overhead, nor in a tube, nor where it flies.
-        /// Returns the number of columns.
+        /// under a loop or the Curl, whose road is overhead, nor in a tube, nor where it flies;
+        /// nor where another stretch of road passes beneath, which the column stood in the middle
+        /// of with nothing to hit (your drive, 2026-12-09: the Curl's columns through the start
+        /// straight). Returns the number of columns.
         /// </summary>
         static int Supports(GameObject root, Vector3[] centre, Vector3[] up, Vector3[] forward, Vector3[] right,
                             byte[] section, Material material)
@@ -361,6 +376,7 @@ namespace CarRace.UnityGame.EditorTools
                 if (kind != TrackData.SectionRoad && kind != TrackData.SectionTunnel && kind != TrackData.SectionWall) continue;
                 float top = centre[i].y - ThicknessM;
                 if (up[i].y < 0.95f || top - GroundY < SupportFromM) continue;
+                if (RoadBeneath(centre, i, top)) continue;
                 Vector3 across = new Vector3(right[i].x, 0f, right[i].z).normalized * SupportSideM;
                 Vector3 along = new Vector3(forward[i].x, 0f, forward[i].z).normalized * SupportSideM;
                 Vector3 foot = new Vector3(centre[i].x, GroundY, centre[i].z) - along * 0.5f;
@@ -369,6 +385,82 @@ namespace CarRace.UnityGame.EditorTools
             }
             AddMesh("Columns", root, vertices, triangles, material);
             return count;
+        }
+
+        const float BeneathClearM = 14f;   // the widest road's half width and a little more
+
+        /// <summary>True if road other than the stretch round <paramref name="i"/> passes under the
+        /// column there, within BeneathClearM of it across and anywhere between the ground and
+        /// <paramref name="top"/>.</summary>
+        static bool RoadBeneath(Vector3[] centre, int i, float top)
+        {
+            int n = centre.Length, near = 100;   // 200 m either way is the column's own road
+            for (int j = 0; j < n; j++)
+            {
+                int apart = Mathf.Abs(j - i);
+                if (Mathf.Min(apart, n - apart) < near) continue;
+                Vector3 p = centre[j];
+                if (p.y >= top || p.y < GroundY) continue;
+                float dx = p.x - centre[i].x, dz = p.z - centre[i].z;
+                if (dx * dx + dz * dz < BeneathClearM * BeneathClearM) return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// A low concrete wall along both edges of the road, the Curl, loops and tubes included, so a
+        /// car run wide at speed is held on it rather than thrown off: your drive, 2026-10-17, with
+        /// no edge to the road, a little too fast went off it. Its inner face stands on the road's
+        /// edge, square to the road, WallHeightM up and WallTopM thick, down to the slab's underside.
+        /// In the tubes too, turning with the road: their lattice is only to be seen, with no collider,
+        /// so a car run wide on a twist went out through it (your drive, 2026-12-09). Not in a tunnel,
+        /// whose shell is its wall, and broken where the road flies.
+        /// In pieces of WallPieceSamples, so each is culled on its own. Returns metres of wall.
+        /// </summary>
+        static float Walls(GameObject root, Vector3[] centre, Vector3[] up, Vector3[] right, float[] widthLeft, float[] widthRight,
+                           byte[] section, Func<int, bool> road, Material material, PhysicsMaterial surface, int layer)
+        {
+            int n = centre.Length;
+            bool Walled(int i) => road(i) && section[i] != TrackData.SectionTunnel;
+            var parent = new GameObject("Walls");
+            parent.transform.SetParent(root.transform, false);
+            float metres = 0f;
+            int piece = 0;
+            for (int start = 0; start < n; start += WallPieceSamples)
+            {
+                var vertices = new List<Vector3>();
+                var triangles = new List<int>();
+                foreach (int side in new[] { -1, 1 })
+                {
+                    var rings = new List<Vector3[]>();
+                    for (int i = start; i <= Mathf.Min(start + WallPieceSamples, n); i++)
+                    {
+                        int k = i % n;
+                        bool on = Walled(k) || i > start && Walled(i - 1);
+                        if (on)
+                        {
+                            Vector3 edge = centre[k] + right[k] * side * (side < 0 ? widthLeft[k] : widthRight[k]);
+                            Vector3 outward = right[k] * side * WallTopM;
+                            rings.Add(new[] { edge, edge + up[k] * WallHeightM, edge + up[k] * WallHeightM + outward,
+                                              edge + outward - up[k] * ThicknessM, edge });
+                            if (rings.Count > 1) metres += Vector3.Distance(centre[k], centre[(k - 1 + n) % n]);
+                        }
+                        if ((!on || i == Mathf.Min(start + WallPieceSamples, n)) && rings.Count > 1)
+                        {
+                            Extrude(vertices, triangles, rings);
+                            rings.Clear();
+                        }
+                        else if (!on) rings.Clear();
+                    }
+                }
+                if (vertices.Count == 0) continue;
+                GameObject wall = AddMesh($"Wall {piece++}", parent, vertices, triangles, material);
+                wall.layer = layer;
+                var collider = wall.AddComponent<MeshCollider>();
+                collider.sharedMaterial = surface;
+                GameObjectUtility.SetStaticEditorFlags(wall, StaticEditorFlags.BatchingStatic);
+            }
+            return metres / 2f;
         }
 
         /// <summary>Quads between each ring and the next, both windings with their own vertices,
@@ -673,8 +765,11 @@ namespace CarRace.UnityGame.EditorTools
 
         /// <summary>
         /// Grass out to GroundMarginM past the layout, just under the road where it lies on the
-        /// ground, with a pit PitDepthM deep under the gap, so the gap is a gap. Returns the number
-        /// of ground points in the pit.
+        /// ground, with a pit PitDepthM deep under the gap, so the gap is a gap; and cut down to
+        /// just under the road, CuttingBesideM either side, where road or tunnel runs below it: the
+        /// 30 km layout goes 159 m down into the Red Canyon, and on flat grass that road was
+        /// under the grass, where it seemed to vanish (your drive, 2026-12-09). Returns the
+        /// number of ground points in the pit.
         /// </summary>
         static int Ground(GameObject root, Vector3[] centre, byte[] section, float[] widthLeft, float[] widthRight,
                           Material material, PhysicsMaterial surface)
@@ -692,6 +787,31 @@ namespace CarRace.UnityGame.EditorTools
             minX -= GroundMarginM; maxX += GroundMarginM; minZ -= GroundMarginM; maxZ += GroundMarginM;
             int nx = Mathf.CeilToInt((maxX - minX) / GroundCellM) + 1, nz = Mathf.CeilToInt((maxZ - minZ) / GroundCellM) + 1;
 
+            // The cutting: each point's height is the lowest road near it, under the slab.
+            var cut = new Dictionary<int, float>();
+            int reach = Mathf.CeilToInt(CuttingBesideM / GroundCellM) + 1;
+            for (int i = 0; i < centre.Length; i++)
+            {
+                byte kind = section[i];
+                // Tunnels too: stopped at a sunken tunnel's mouth, the cutting rose from the road to
+                // the grass in one cell, a wall across it that stopped the autopilot at 383 km/h.
+                if (kind == TrackData.SectionGap || kind == TrackData.SectionFlight) continue;
+                float floor = centre[i].y - ThicknessM - 0.3f;
+                if (floor >= GroundY) continue;
+                int cx = Mathf.RoundToInt((centre[i].x - minX) / GroundCellM), cz = Mathf.RoundToInt((centre[i].z - minZ) / GroundCellM);
+                float side = Mathf.Max(widthLeft[i], widthRight[i]) + CuttingBesideM;
+                for (int dz = -reach - 2; dz <= reach + 2; dz++)
+                    for (int dx = -reach - 2; dx <= reach + 2; dx++)
+                    {
+                        int ix = cx + dx, iz = cz + dz;
+                        if (ix < 0 || iz < 0 || ix >= nx || iz >= nz) continue;
+                        float x = minX + ix * GroundCellM - centre[i].x, z = minZ + iz * GroundCellM - centre[i].z;
+                        if (x * x + z * z > side * side) continue;
+                        int key = iz * nx + ix;
+                        if (!cut.TryGetValue(key, out float y) || floor < y) cut[key] = floor;
+                    }
+            }
+
             var vertices = new Vector3[nx * nz];
             var uv = new Vector2[nx * nz];
             int pit = 0;
@@ -701,7 +821,9 @@ namespace CarRace.UnityGame.EditorTools
                     float x = minX + ix * GroundCellM, z = minZ + iz * GroundCellM;
                     bool inPit = gap.Exists(g => (g.at - new Vector2(x, z)).sqrMagnitude < g.reach * g.reach);
                     if (inPit) pit++;
-                    vertices[iz * nx + ix] = new Vector3(x, inPit ? GroundY - PitDepthM : GroundY, z);
+                    float y = inPit ? GroundY - PitDepthM : GroundY;
+                    if (cut.TryGetValue(iz * nx + ix, out float floor)) y = Mathf.Min(y, floor);
+                    vertices[iz * nx + ix] = new Vector3(x, y, z);
                     uv[iz * nx + ix] = new Vector2(x, z);
                 }
             var triangles = new int[(nx - 1) * (nz - 1) * 6];
