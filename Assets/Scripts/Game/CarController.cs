@@ -99,6 +99,17 @@ namespace CarRace.UnityGame
         /// <summary>The road sample the car is at on an authored 3D layout, -1 elsewhere.</summary>
         public int RoadIndex => _road != null ? _road.Index : -1;
 
+        /// <summary>The road's up and forward where the car is, on an authored 3D layout; false
+        /// elsewhere. For the chase camera, which follows the road rather than the body.</summary>
+        public bool RoadFrame(out Vector3 up, out Vector3 forward)
+        {
+            up = Vector3.up; forward = Vector3.forward;
+            if (_road == null) return false;
+            _road.FrameAt(Bridge.ToSim(transform.position), out Vec3 u, out Vec3 f);
+            up = Bridge.ToUnity(u); forward = Bridge.ToUnity(f);
+            return true;
+        }
+
         Rigidbody _body;
         UnityGround _ground;
         RoadGround _road;

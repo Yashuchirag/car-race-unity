@@ -64,6 +64,9 @@ namespace CarRace.UnityGame
         float _yaw;   // smoothed heading, radians about the vertical axis
         CarController _car;
         Vector3 _up = Vector3.up, _heading = Vector3.forward;   // the rolling chase's up and smoothed heading
+        float _across;          // on the road, the car's heading off the road's, smoothed, radians
+        bool _onRoadFrame;
+        const float RoadFrameAgree = 0.9f;   // the car's up and the road's this close: following the road
 
         // Always on a 3D layout: Settings had a level horizon, and kept level the camera looked
         // straight ahead while the car went up the Curl, a loop or a tube, at the road's underside
@@ -102,6 +105,7 @@ namespace CarRace.UnityGame
             _yaw = YawOf(target.forward);
             _up = Rolls ? target.up : Vector3.up;
             _heading = target.forward;
+            _onRoadFrame = false;
         }
 
         void Update()
@@ -177,9 +181,33 @@ namespace CarRace.UnityGame
         {
             int grounded = 0;
             foreach (var wheel in _car.Sim.Wheels) if (wheel.Grounded) grounded++;
+            if (grounded >= 2 && _car.RoadFrame(out Vector3 roadUp, out Vector3 roadForward)
+                && Vector3.Dot(target.up, roadUp) > RoadFrameAgree)
+            {
+                // On the road, in the road's own frame, with only the car's heading across it
+                // smoothed. Held in the car's frame the picture wobbled at speed (your drive,
+                // 2026-12-09): every steering tap's yaw and the body's roll and pitch on its
+                // springs swung the whole view. The road's frame turns exactly with the Curl and
+                // the tubes, so it needs no lag to keep up there.
+                Vector3 carForward = Vector3.ProjectOnPlane(target.forward, roadUp);
+                float across = Vector3.SignedAngle(roadForward, carForward, roadUp) * Mathf.Deg2Rad;
+                if (!_onRoadFrame)
+                    _across = Vector3.SignedAngle(roadForward, Vector3.ProjectOnPlane(_heading, roadUp), roadUp) * Mathf.Deg2Rad;
+                _onRoadFrame = true;
+                _across += Wrap(across - _across) * (1f - Mathf.Exp(-Time.deltaTime / followLag));
+                _up = roadUp;
+                _heading = Quaternion.AngleAxis(_across * Mathf.Rad2Deg, roadUp) * roadForward;
+                Vector3 side = Vector3.Cross(roadUp, _heading);
+                _rigPosition = target.position + _heading * chaseOffset.z + roadUp * chaseOffset.y + side * chaseOffset.x;
+                transform.position = KeptOnCarSide(_rigPosition);
+                transform.rotation = Quaternion.LookRotation(_heading, roadUp);
+                return;
+            }
+            _onRoadFrame = false;
             if (grounded >= 2)
             {
-                // On the road, held in the car's own frame. Smoothed, the camera's heading and up
+                // On the road but not lined up with it (across a wall, say): held in the car's
+                // own frame. Smoothed, the camera's heading and up
                 // fell far behind where the road turns fast: up the Curl the car pitches through
                 // 90 degrees in under a second, and the camera looked 80 degrees off it, at the
                 // road's underside or nothing (the autopilot's camera at 1172 m, 2026-12-09).

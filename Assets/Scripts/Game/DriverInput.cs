@@ -69,6 +69,7 @@ namespace CarRace.UnityGame
         // huge: the throttle cut left it standing, or rolling back down a slope, and the
         // counter-steer fought the turn. Both come in between these forward speeds.
         const float SlipAssistFromMs = 4f, SlipAssistFullMs = 10f;
+        const float SlowRampFromMs = 50f;     // 180 km/h
 
         [Header("Flying car, for the Aether; nothing on a car without fan or thrusters")]
         [Tooltip("Rear thrusters, while held.")]
@@ -186,8 +187,15 @@ namespace CarRace.UnityGame
             if (!steeringAssist) { _steer = raw; return; }
 
             // The key's request ramps, so a tap asks for a little and a hold for everything.
+            // On a car pressed down by its fan (the Aether) a full key asks for about 3 g, and
+            // at 400 km/h a 0.1 s tap that ramped in 0.25 s threw it 2 to 4 m across the road
+            // and back, every correction overshooting (your drive, 2026-12-09). There the ramp
+            // lengthens with speed past SlowRampFromMs, so a tap asks for less and a hold still
+            // gets everything, in about half a second at 400 km/h.
             bool outward = MathF.Abs(raw) > MathF.Abs(_request) && raw * _request >= 0f;
-            float rate = 1f / MathF.Max(outward ? steerRampSeconds : steerReturnSeconds, 0.01f);
+            float ramp = steerRampSeconds;
+            if (Pressed > 1f) ramp *= MathF.Max(1f, MathF.Abs(speed) / SlowRampFromMs);
+            float rate = 1f / MathF.Max(outward ? ramp : steerReturnSeconds, 0.01f);
             _request += MathF.Max(-rate * dt, MathF.Min(rate * dt, raw - _request));
 
             // Backing up, the car turns the other way for the same lock, so the turn rate
