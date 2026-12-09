@@ -291,10 +291,14 @@ namespace CarRace.UnityGame.EditorTools
         }
 
         /// <summary>Blur from the camera's motion and each object's own, so the car the camera
-        /// follows stays sharp while the scenery streaks. It grows with speed by itself.</summary>
+        /// follows stays sharp while the scenery streaks. It grows with speed by itself.
+        /// Off since 2026-12-09: in practice it did not keep the car sharp. URP blurs each pixel
+        /// along its own motion, so the streaking road smeared into the car's flanks and left
+        /// them ghosted at speed. Kept in the profile, inactive, so it can be tried again.</summary>
         static void AddMotionBlur(VolumeProfile profile)
         {
             var blur = profile.Add<MotionBlur>(true);
+            blur.active = false;
             blur.mode.Override(MotionBlurMode.CameraAndObjects);
             blur.quality.Override(MotionBlurQuality.Medium);
             blur.intensity.Override(0.45f);

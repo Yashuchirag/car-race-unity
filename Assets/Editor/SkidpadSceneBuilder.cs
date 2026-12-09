@@ -102,6 +102,7 @@ namespace CarRace.UnityGame.EditorTools
         {
             GameObject car = BuildCar(carLayer, definition, design: design);
             car.transform.SetPositionAndRotation(position, rotation);
+            car.AddComponent<CarReflections>();
 
             var hud = car.AddComponent<DriveHud>();
             var hudSettings = new SerializedObject(hud);
