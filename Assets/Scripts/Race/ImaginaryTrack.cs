@@ -58,6 +58,12 @@ namespace CarRace.UnityGame
             foreach (var p in _road.Centre) lowest = Mathf.Min(lowest, p.Y);
             car.FallLimitY = Mathf.Min(car.FallLimitY, lowest - 30f);
             CarAudio.Attach(car, player: true);
+            if (Debug.isDebugBuild && Flag("-profileDir") != null)
+            {
+                _profileDir = Flag("-profileDir");
+                float.TryParse(Flag("-profileFrom"), out _profileFrom);
+                _profileTo = float.TryParse(Flag("-profileTo"), out float to) ? to : float.MaxValue;
+            }
 
             if (Array.IndexOf(Environment.GetCommandLineArgs(), "-autopilot") < 0)
             {
@@ -135,8 +141,74 @@ namespace CarRace.UnityGame
             _ => "road",
         };
 
+        // Hitches, for your report of stutter all through the lap (2026-12-09): every frame that
+        // takes 2.5 times the usual and at least 25 ms, with where it was and whether a garbage
+        // collection ran in it. The usual is a slow average of the frames that were not hitches.
+        float _usualFrame = 1f / 60f;
+        int _gcSeen = -1, _hitches;
+        const float HitchShare = 2.5f, HitchMinS = 0.025f, HitchSkipS = 3f;
+
+        void LogHitch()
+        {
+            float dt = Time.unscaledDeltaTime;
+            int gc = System.GC.CollectionCount(0);
+            int collected = _gcSeen < 0 ? 0 : gc - _gcSeen;
+            _gcSeen = gc;
+            if (Time.timeSinceLevelLoad < HitchSkipS) return;
+            if (dt > HitchMinS && dt > HitchShare * _usualFrame)
+            {
+                _hitches++;
+                int index = car != null ? car.RoadIndex : -1;
+                Debug.Log($"HITCH {_hitches} at {DateTime.Now:HH:mm:ss.fff} t {Time.timeSinceLevelLoad:0.00} s {index * _road.SampleSpacingM:0} m "
+                        + $"{(index >= 0 ? _road.Section != null ? SectionName(_road.Section[index]) : "" : "")} "
+                        + $"{dt * 1000f:0} ms against {_usualFrame * 1000f:0.0} usual, gc {collected}, "
+                        + $"{(car != null ? car.SpeedKph : 0f):0} km/h{(_chunkPath != null ? ", profile " + _chunk : "")}");
+                return;
+            }
+            _usualFrame += (dt - _usualFrame) * 0.02f;
+        }
+
+        // A profiler capture of a stretch of road, in a development build only:
+        //   -profileDir D:\path -profileFrom 16500 -profileTo 21000   (metres into the lap)
+        // written as chunk-NNN.raw files of ProfileChunkFrames each, so each opens whole in the
+        // editor's profiler (it holds a few hundred frames); HITCH lines name their chunk.
+        // Read with ProfileReport.Run in the editor.
+        string _profileDir, _chunkPath;
+        float _profileFrom, _profileTo;
+        int _chunk = -1, _chunkFrames;
+        const int ProfileChunkFrames = 240;
+
+        void ProfileStretch()
+        {
+            if (_profileDir == null || car == null) return;
+            float metres = car.RoadIndex * _road.SampleSpacingM;
+            bool inside = metres >= _profileFrom && metres < _profileTo;
+            if (inside && (_chunkPath == null || _chunkFrames >= ProfileChunkFrames))
+            {
+                UnityEngine.Profiling.Profiler.enabled = false;
+                _chunk++;
+                _chunkFrames = 0;
+                _chunkPath = System.IO.Path.Combine(_profileDir, $"chunk-{_chunk:000}");
+                UnityEngine.Profiling.Profiler.logFile = _chunkPath;
+                UnityEngine.Profiling.Profiler.enableBinaryLog = true;
+                UnityEngine.Profiling.Profiler.enabled = true;
+                Debug.Log($"PROFILE chunk {_chunk} from {metres:0} m");
+            }
+            else if (!inside && _chunkPath != null)
+            {
+                UnityEngine.Profiling.Profiler.enabled = false;
+                UnityEngine.Profiling.Profiler.enableBinaryLog = false;
+                UnityEngine.Profiling.Profiler.logFile = "";
+                _chunkPath = null;
+                Debug.Log($"PROFILE stopped at {metres:0} m after {_chunk + 1} chunks");
+            }
+            if (_chunkPath != null) _chunkFrames++;
+        }
+
         void Update()
         {
+            LogHitch();
+            ProfileStretch();
             if (_driver == null) return;
             int index = car.RoadIndex;
             int n = _road.Count;
@@ -182,6 +254,7 @@ namespace CarRace.UnityGame
                 _frames = 0;
                 if (_lapsWanted > 0 && _laps >= _lapsWanted)
                 {
+                    ShaderWarmup.SaveRecording();
                     if (_shotFolder != null && views != null && views.childCount > 0) StartCoroutine(ShootViews());
                     else Application.Quit();
                 }

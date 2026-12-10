@@ -246,6 +246,15 @@ namespace CarRace.UnityGame.EditorTools
             run.FindProperty("car").objectReferenceValue = car.GetComponent<CarController>();
             run.FindProperty("views").objectReferenceValue = root.transform.Find(ImaginarySettings.ViewsName);
             run.ApplyModifiedPropertiesWithoutUndo();
+
+            // The road map in the bottom left corner, as on the circuits; the player alone.
+            var map = new SerializedObject(root.AddComponent<MiniMap>());
+            map.FindProperty("track").objectReferenceValue = path;
+            var mapCars = map.FindProperty("cars");
+            mapCars.arraySize = 1;
+            mapCars.GetArrayElementAtIndex(0).objectReferenceValue = car.transform;
+            map.ApplyModifiedPropertiesWithoutUndo();
+
             var underground = root.GetComponent<Underground>();
             if (underground != null)
             {

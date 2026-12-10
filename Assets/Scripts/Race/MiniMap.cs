@@ -128,8 +128,12 @@ namespace CarRace.UnityGame
 
             // The track's direction here, over 10 samples either side so it turns smoothly.
             Vector3 along = track.centre[(_index + 10) % n] - track.centre[(_index - 10 + n) % n];
+            // Where a 3D road climbs a wall or a loop it runs nearly straight up, and what is
+            // left of its direction on the flat is too short to trust: keep the last one.
+            float length = along.magnitude;
             along.y = 0f;
-            _forward = along.sqrMagnitude > 1e-6f ? along.normalized : Vector3.forward;
+            if (along.sqrMagnitude > 0.25f * length * length) _forward = along.normalized;
+            else if (_forward == Vector3.zero) _forward = Vector3.forward;
             _right = new Vector3(_forward.z, 0f, -_forward.x);
             _centre = position;
 

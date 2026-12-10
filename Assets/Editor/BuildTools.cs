@@ -53,6 +53,11 @@ namespace CarRace.UnityGame.EditorTools
         public static void BuildImaginaryCircuit() => Build("Builds/ImaginaryCircuit/CarRace.exe", BuildOptions.None,
                                                             new[] { ImaginaryTrackBuilder.ScenePath("Imaginary Circuit") });
 
+        /// <summary>The imaginary circuit as a development build, for recording its shaders
+        /// with -recordShaders: a release build traced none.</summary>
+        public static void BuildImaginaryCircuitDevelopment() => Build("Builds/ImaginaryCircuitDev/CarRace.exe", BuildOptions.Development,
+                                                                       new[] { ImaginaryTrackBuilder.ScenePath("Imaginary Circuit") });
+
         static void Build(string output, BuildOptions buildOptions, string[] scenes = null)
         {
             var options = new BuildPlayerOptions
